@@ -20,7 +20,7 @@ jobs:
         with:
           deno-version: v2.x
       - name: Unit tests
-        run: deno test supabase/functions/tbb-api/core_test.ts
+        run: deno test supabase/functions/tbb-api/core_test.ts supabase/functions/tbb-api/services_test.ts
       - name: Type check the edge function
         run: deno check supabase/functions/tbb-api/index.ts
 

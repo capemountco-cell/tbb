@@ -21,7 +21,21 @@ export interface CallLog {
 
 export class GetXAPI {
   base = "https://api.getxapi.com";
-  constructor(private key: string, private log: CallLog, private budgetLeft: () => boolean) {}
+  private gate: Promise<void> = Promise.resolve();
+  private lastStart = 0;
+  /** minGapMs: GetXAPI's free tier allows one request every 2 seconds, so requests start at least this far apart. */
+  constructor(private key: string, private log: CallLog, private budgetLeft: () => boolean, private minGapMs = 2200) {}
+
+  /** Wait for this client's next request slot; calls made in parallel go out one by one. */
+  private slot(): Promise<void> {
+    const turn = this.gate.then(async () => {
+      const wait = this.lastStart + this.minGapMs - Date.now();
+      if (wait > 0) await sleep(wait);
+      this.lastStart = Date.now();
+    });
+    this.gate = turn;
+    return turn;
+  }
 
   private async req(method: "GET" | "POST", path: string, params?: Record<string, string | undefined>, body?: Json): Promise<Json> {
     if (!this.key) throw new HttpError(0, "TWITTER_GETXAPI_KEY is not set", path);
@@ -31,6 +45,7 @@ export class GetXAPI {
     let delay = 1500;
     for (let attempt = 0; ; attempt++) {
       let res: Response;
+      await this.slot();
       try {
         res = await fetch(url, {
           method,
@@ -55,7 +70,7 @@ export class GetXAPI {
       if (res.ok) return data;
       // 429/503 mean "not done": safe to retry, even for a post.
       if ((res.status === 429 || res.status === 503 || (res.status === 502 && method === "GET")) && attempt < 2) {
-        const ra = Number(res.headers.get("Retry-After"));
+        const ra = Number(res.headers.get("Retry-After") ?? (data as Json)?.retry_after);
         await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 10_000) : delay);
         delay *= 2;
         continue;
