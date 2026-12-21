@@ -23,7 +23,7 @@ iPhone app (SwiftUI)  ──x-tbb-token──▶  Supabase edge function tbb-api
    - posts taking off right now
 3. **Draft.** For the fastest-climbing fresh posts, OpenAI writes 3 quote-tweet options each. The prompt includes what is winning in your niche, your own best posts and your voice notes. Sensitive topics such as tragedies are declined.
 4. **Post.** Each draft waits for you for 30 minutes (you can change this). In that time you can post it, edit it or skip it. If you don't respond, the best option is **posted automatically**. Posting is paced: by default at most 24 posts a day, at least 30 minutes apart.
-   - **Dry run is on by default.** Turn it off in the app (Settings → Posting) to post for real.
+   - **Posts go out for real.** There is no dry-run mode in the app; use "Pause the bot" in Settings to stop posting.
 
 ## Server keys
 

@@ -5,7 +5,6 @@ struct SettingsView: View {
     @State private var draft: BotSettings?
     @State private var saving = false
     @State private var confirmUnpair = false
-    @State private var confirmLive = false
 
     var body: some View {
         NavigationStack {
@@ -68,18 +67,6 @@ struct SettingsView: View {
 
         Section {
             Toggle("Pause the bot", isOn: s.paused).frame(minHeight: 44)
-            Toggle("Dry run (don't send to X)", isOn: Binding(
-                get: { s.wrappedValue.dryRun },
-                set: { newValue in
-                    if !newValue { confirmLive = true } else { s.wrappedValue.dryRun = true }
-                }))
-                .frame(minHeight: 44)
-                .confirmationDialog("Post to X for real?", isPresented: $confirmLive, titleVisibility: .visible) {
-                    Button("Go live") { s.wrappedValue.dryRun = false }
-                    Button("Stay in dry run", role: .cancel) {}
-                } message: {
-                    Text("Drafts will be posted to @\(s.wrappedValue.account) automatically. Tap Save to apply.")
-                }
             Toggle("Auto-post if I don't respond", isOn: s.autoPost).frame(minHeight: 44)
             Stepper("Wait \(s.wrappedValue.approvalWindowMinutes) min for me", value: s.approvalWindowMinutes, in: 0...720, step: 5)
                 .frame(minHeight: 44)

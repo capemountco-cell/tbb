@@ -7,7 +7,7 @@ create table if not exists public.tbb_settings (
   watch_queries text[] not null default array['AI min_faves:300 lang:en'],
   watch_accounts text[] not null default '{}',
   paused boolean not null default false,
-  dry_run boolean not null default true,
+  dry_run boolean not null default false,
   auto_post boolean not null default true,
   approval_window_minutes int not null default 30 check (approval_window_minutes between 0 and 1440),
   max_posts_per_day int not null default 24 check (max_posts_per_day between 0 and 200),

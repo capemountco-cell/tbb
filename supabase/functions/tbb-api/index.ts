@@ -31,7 +31,8 @@ const SECRETS = {
 };
 
 const SETTINGS_EDITABLE = [
-  "account", "watch_queries", "watch_accounts", "paused", "dry_run", "auto_post", "approval_window_minutes",
+  // dry_run is deliberately not editable from the app: the owner asked for real posting only.
+  "account", "watch_queries", "watch_accounts", "paused", "auto_post", "approval_window_minutes",
   "max_posts_per_day", "min_gap_minutes", "collect_interval_minutes", "drafts_per_cycle", "quote_dives",
   "daily_call_budget", "voice", "openai_model",
 ] as const;

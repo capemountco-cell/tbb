@@ -54,7 +54,6 @@ struct StatusHeader: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     if s.settings.paused { Pill(text: "Paused", color: Theme.amber) }
-                    if s.settings.dryRun { Pill(text: "Dry run", color: Theme.accent) }
                     Pill(text: s.settings.autoPost ? "Auto-post on" : "Auto-post off", color: s.settings.autoPost ? Theme.green : Theme.muted)
                     Spacer()
                 }
@@ -75,7 +74,7 @@ struct StatusHeader: View {
                         Text("next post slot").font(.footnote).foregroundStyle(Theme.muted)
                     }
                 }
-                if !s.status.secrets.getxapi || !s.status.secrets.openai || (!s.status.secrets.xAuthToken && !s.settings.dryRun) {
+                if !s.status.secrets.getxapi || !s.status.secrets.openai || !s.status.secrets.xAuthToken {
                     Label("Some keys are missing on the server. See Settings → Server keys.", systemImage: "key.fill")
                         .font(.footnote)
                         .foregroundStyle(Theme.amber)
@@ -265,7 +264,7 @@ struct DraftCard: View {
                         editing = false
                     }
                 } label: {
-                    if busy { ProgressView().tint(.white) } else { Text(model.state?.settings.dryRun == true ? "Post (dry run)" : "Post now") }
+                    if busy { ProgressView().tint(.white) } else { Text("Post now") }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(busy || !XText.isValid(text) || draft.status == .posting)
