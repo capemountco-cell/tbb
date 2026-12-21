@@ -118,7 +118,8 @@ async function collect(s: Json, x: GetXAPI) {
   const jobs: Promise<void>[] = [];
   for (const q of s.watch_queries as string[]) {
     jobs.push(run(`search ${q} (quotes)`, () => x.search(`${q} filter:quote`), `query:${q}`));
-    jobs.push(run(`search ${q}`, () => x.search(`${q} -filter:quote -filter:replies`), `query:${q}`));
+    // Fresh posts to quote. Kept simple: GetXAPI kept refusing the "-filter:quote -filter:replies" form.
+    jobs.push(run(`search ${q} (latest)`, () => x.search(q, "Latest"), `query:${q}`));
   }
   for (const a of s.watch_accounts as string[]) jobs.push(run(`@${a}`, () => x.userTweets(a), `account:${a}`));
   if (s.account) jobs.push(run("own timeline", () => x.userTweets(s.account), "own"));
