@@ -42,7 +42,7 @@ export class GetXAPI {
     if (method === "GET" && !this.budgetLeft()) throw new BudgetExceeded(`daily call budget spent (${path})`);
     const url = new URL(this.base + path);
     for (const [k, v] of Object.entries(params ?? {})) if (v) url.searchParams.set(k, v);
-    let delay = 1500;
+    let delay = 2000;
     for (let attempt = 0; ; attempt++) {
       let res: Response;
       await this.slot();
@@ -69,10 +69,11 @@ export class GetXAPI {
       } catch { /* keep text */ }
       if (res.ok) return data;
       // 429/503 mean "not done": safe to retry, even for a post.
-      if ((res.status === 429 || res.status === 503 || (res.status === 502 && method === "GET")) && attempt < 2) {
+      // GetXAPI throttles bursts with 429 "try again shortly": back off and try a few more times.
+      if ((res.status === 429 || res.status === 503 || (res.status === 502 && method === "GET")) && attempt < 4) {
         const ra = Number(res.headers.get("Retry-After") ?? (data as Json)?.retry_after);
-        await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 10_000) : delay);
-        delay *= 2;
+        await sleep(Math.max(Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 10_000) : 0, delay));
+        delay = Math.min(delay * 2, 8000);
         continue;
       }
       throw new HttpError(res.status, data, path);
