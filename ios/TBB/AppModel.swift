@@ -35,7 +35,7 @@ final class AppModel: ObservableObject {
         let stored = loadStored ? UserDefaults.standard.string(forKey: Self.urlKey).flatMap(URL.init(string:)) : nil
         baseURL = stored ?? APIClient.defaultBaseURL
         if loadStored {
-            token = Keychain.get(Self.tokenKey)
+            self.token = Keychain.get(Self.tokenKey)
             state = StateCache.load(AppState.self, name: "state.json")
             report = StateCache.load(Report.self, name: "report.json")
         }
