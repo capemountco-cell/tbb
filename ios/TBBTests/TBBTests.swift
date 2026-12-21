@@ -217,6 +217,23 @@ final class APIClientTests: XCTestCase {
         MockURLProtocol.failures = []
     }
 
+    @MainActor
+    func testStatusLineGoesLiveThenOfflineWithoutAMessage() async {
+        let model = AppModel(session: session, loadStored: false, token: "t")
+        XCTAssertEqual(model.connection, .updating)
+        MockURLProtocol.handler = { req in
+            (200, Data((req.url!.path.hasSuffix("/report") ? Fixtures.report : Fixtures.state).utf8))
+        }
+        await model.refresh()
+        guard case .live = model.connection else { return XCTFail("expected live, got \(model.connection)") }
+        XCTAssertNil(model.banner)
+
+        MockURLProtocol.failures = [.notConnectedToInternet, .notConnectedToInternet]
+        await model.refreshQuietly()
+        XCTAssertEqual(model.connection, .offline)
+        XCTAssertNil(model.banner, "no connection shows in the status line, not as a message")
+    }
+
     func testPairing() async throws {
         MockURLProtocol.handler = { _ in (200, Data(#"{"ok":true}"#.utf8)) }
         try await APIClient.pair(baseURL: base, token: String(repeating: "a", count: 64), session: session)

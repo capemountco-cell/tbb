@@ -42,6 +42,7 @@ struct HistoryView: View {
             .background(Theme.bg.ignoresSafeArea())
             .refreshable { await model.refresh() }
             .navigationTitle("Posted")
+            .statusLine()
         }
     }
 }

@@ -8,6 +8,14 @@ final class AppModel: ObservableObject {
     @Published var loading = false
     @Published var running = false
     @Published var banner: Banner?
+    /** What the status line at the top shows when there is no message. */
+    @Published var connection: Connection = .updating
+
+    enum Connection: Equatable {
+        case updating
+        case live(Date)
+        case offline
+    }
     @Published private(set) var token: String?
     @Published var baseURL: URL
 
@@ -21,8 +29,9 @@ final class AppModel: ObservableObject {
     private static let tokenKey = "device-token"
     private static let urlKey = "tbb-base-url"
 
-    init(session: URLSession = .shared, loadStored: Bool = true) {
+    init(session: URLSession = .shared, loadStored: Bool = true, token: String? = nil) {
         self.session = session
+        self.token = token
         let stored = loadStored ? UserDefaults.standard.string(forKey: Self.urlKey).flatMap(URL.init(string:)) : nil
         baseURL = stored ?? APIClient.defaultBaseURL
         if loadStored {
@@ -70,6 +79,7 @@ final class AppModel: ObservableObject {
     func refresh() async {
         guard let client else { return }
         loading = true
+        connection = .updating
         defer { loading = false }
         do {
             async let s = client.state()
@@ -85,11 +95,23 @@ final class AppModel: ObservableObject {
 
     func refreshQuietly() async {
         guard let client, !loading else { return }
-        if let s = try? await client.state() { apply(s) }
+        let before = connection
+        connection = .updating
+        do {
+            apply(try await client.state())
+        } catch is CancellationError {
+            if connection == .updating { connection = before }
+        } catch APIError.transport {
+            connection = .offline
+        } catch {
+            // Other failures are shown when the person acts; a background poll stays quiet.
+            if connection == .updating { connection = before }
+        }
     }
 
     private func apply(_ s: AppState) {
         state = s
+        connection = .live(Date())
         StateCache.save(s, name: "state.json")
     }
 
@@ -100,8 +122,8 @@ final class AppModel: ObservableObject {
         do {
             let reply = try await client.post(draftID: draft.id, index: index, text: text)
             if let p = reply.post {
-                if p.posted { show(p.dryRun == true ? "Dry run: logged, not sent to X." : "Posted to X.", error: false) }
-                else { show(p.reason ?? "Queued; it will go out when pacing allows.", error: false) }
+                if p.posted { show("Posted to X", error: false) }
+                else { show(p.reason ?? "Queued for the next slot", error: false) }
             }
             await refreshQuietly()
         } catch { handle(error) }
@@ -111,7 +133,7 @@ final class AppModel: ObservableObject {
         guard let client else { return }
         do {
             try await client.save(draftID: draft.id, index: index, text: text)
-            show("Saved. Auto-post will use this version.", error: false)
+            show("Saved", error: false)
             await refreshQuietly()
         } catch { handle(error) }
     }
@@ -130,9 +152,9 @@ final class AppModel: ObservableObject {
         guard let client else { return false }
         do {
             let reply = try await client.compose(text: text, quoteURL: quoteURL, postNow: postNow)
-            if let p = reply.post, !p.posted { show(p.reason ?? "Queued.", error: false) }
-            else if postNow { show(reply.post?.dryRun == true ? "Dry run: logged, not sent to X." : "Posted to X.", error: false) }
-            else { show("Added to the queue.", error: false) }
+            if let p = reply.post, !p.posted { show(p.reason ?? "Queued", error: false) }
+            else if postNow { show("Posted to X", error: false) }
+            else { show("Added to the queue", error: false) }
             await refreshQuietly()
             return true
         } catch {
@@ -145,7 +167,7 @@ final class AppModel: ObservableObject {
         guard let client else { return false }
         do {
             apply(try await client.saveSettings(s))
-            show("Settings saved.", error: false)
+            show("Settings saved", error: false)
             return true
         } catch {
             handle(error)
@@ -159,7 +181,7 @@ final class AppModel: ObservableObject {
         defer { running = false }
         do {
             try await client.runNow()
-            show("Cycle finished.", error: false)
+            show("Scan finished", error: false)
             await refresh()
         } catch { handle(error) }
     }
@@ -171,8 +193,14 @@ final class AppModel: ObservableObject {
     }
 
     private func handle(_ error: Error) {
-        if error is CancellationError { return }
+        if error is CancellationError {
+            if connection == .updating { connection = state == nil ? .offline : .live(Date()) }
+            return
+        }
         if case APIError.unauthorized = error { unpair() }
+        // No connection is shown by the status line itself, not as a message.
+        if case APIError.transport = error { connection = .offline; return }
+        if connection == .updating { connection = .offline }
         show(error.localizedDescription, error: true)
     }
 

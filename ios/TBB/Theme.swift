@@ -12,6 +12,8 @@ enum Theme {
     static let accent = Color(red: 0.114, green: 0.608, blue: 0.941)    // #1D9BF0
     static let green = Color(red: 0.0, green: 0.729, blue: 0.486)       // #00BA7C
     static let amber = Color(red: 0.961, green: 0.651, blue: 0.137)     // #F5A623
+    static let live = Color(red: 0.969, green: 0.773, blue: 0.267)     // #F7C544 status line: live
+    static let busy = Color(red: 0.898, green: 0.329, blue: 0.318)     // #E55451 status line: updating / problem
     static let red = Color(red: 0.957, green: 0.129, blue: 0.180)       // #F4212E
 
     static let radius: CGFloat = 26

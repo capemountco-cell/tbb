@@ -43,7 +43,7 @@ struct RootView: View {
                 PairingView()
             }
         }
-        .overlay(alignment: .top) { BannerView() }
+        .overlay(alignment: .top) { if !model.isPaired { StatusLine().padding(.top, 4) } }
         .task(id: model.isPaired) {
             guard model.isPaired else { return }
             await model.refresh()
@@ -76,28 +76,54 @@ struct MainTabs: View {
     }
 }
 
-struct BannerView: View {
+/// The one-line status at the top of every screen: a coloured dot and a short label.
+/// It shows the connection ("Updating", "Live · 3:29 PM", "Offline") and, for a few
+/// seconds, the result of what you just did ("Posted to X", or what went wrong).
+struct StatusLine: View {
     @EnvironmentObject var model: AppModel
-    var body: some View {
-        if let b = model.banner {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: b.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .foregroundStyle(b.isError ? Theme.red : Theme.green)
-                Text(b.text).font(.subheadline).foregroundStyle(Theme.text)
-                Spacer(minLength: 0)
-            }
-            .padding(14)
-            .background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous).strokeBorder(Theme.stroke))
-            .padding(.horizontal)
-            .transition(.move(edge: .top).combined(with: .opacity))
-            .onTapGesture { model.banner = nil }
-            .task(id: b.id) {
-                try? await Task.sleep(for: .seconds(b.isError ? 6 : 3))
-                withAnimation { if model.banner?.id == b.id { model.banner = nil } }
-            }
-            .accessibilityAddTraits(.isButton)
+
+    private var content: (color: Color, text: String) {
+        if let b = model.banner { return (b.isError ? Theme.busy : Theme.green, b.text) }
+        if model.running { return (Theme.accent, "Scanning X") }
+        switch model.connection {
+        case .updating: return (Theme.busy, "Updating")
+        case .live(let at): return (Theme.live, "Live · \(at.formatted(date: .omitted, time: .shortened))")
+        case .offline: return (Theme.muted, "Offline · tap to retry")
         }
+    }
+
+    var body: some View {
+        let c = content
+        HStack(spacing: 8) {
+            Circle().fill(c.color).frame(width: 9, height: 9)
+            Text(c.text)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(c.color)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .contentTransition(.opacity)
+        }
+        .frame(maxWidth: 280, minHeight: 44)
+        .contentShape(Rectangle())
+        .animation(.easeInOut(duration: 0.25), value: c.text)
+        .onTapGesture {
+            if model.banner != nil { model.banner = nil }
+            else if model.connection == .offline { Task { await model.refresh() } }
+        }
+        .task(id: model.banner?.id) {
+            guard let b = model.banner else { return }
+            try? await Task.sleep(for: .seconds(b.isError ? 6 : 3))
+            if model.banner?.id == b.id { model.banner = nil }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(model.banner != nil || model.connection == .offline ? .isButton : [])
+    }
+}
+
+extension View {
+    /// Puts the status line in the centre of the navigation bar.
+    func statusLine() -> some View {
+        toolbar { ToolbarItem(placement: .principal) { StatusLine() } }
     }
 }
 

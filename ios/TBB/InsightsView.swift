@@ -25,6 +25,7 @@ struct InsightsView: View {
             .background(Theme.bg.ignoresSafeArea())
             .refreshable { await model.refresh() }
             .navigationTitle("Insights")
+            .statusLine()
         }
     }
 

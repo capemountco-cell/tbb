@@ -23,6 +23,7 @@ struct QueueView: View {
             .background(Theme.bg.ignoresSafeArea())
             .refreshable { await model.refresh() }
             .navigationTitle("Queue")
+            .statusLine()
             .keyboardDismissable()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -339,6 +340,7 @@ struct ComposeView: View {
             }
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("New post")
+            .statusLine()
             .keyboardDismissable()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
