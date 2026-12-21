@@ -1,0 +1,122 @@
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import * as core from "./core.ts";
+
+const NOW = new Date("2026-12-21T12:00:00Z");
+
+function twDate(hoursAgo: number): string {
+  const d = new Date(NOW.getTime() - hoursAgo * 3_600_000);
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${days[d.getUTCDay()]} ${months[d.getUTCMonth()]} ${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} +0000 ${d.getUTCFullYear()}`;
+}
+
+// deno-lint-ignore no-explicit-any
+function raw(id: string, o: Record<string, any> = {}) {
+  return {
+    id, url: `https://x.com/${o.author ?? "alice"}/status/${id}`, text: o.text ?? "hello",
+    likeCount: o.likes ?? 10, retweetCount: 1, replyCount: 2, quoteCount: o.quotes ?? 0, viewCount: 1000, bookmarkCount: 0,
+    createdAt: twDate(o.hoursAgo ?? 2), isReply: false,
+    author: { userName: o.author ?? "alice", followers: o.followers ?? 1000 },
+    quoted_tweet: o.quoted ?? null, retweeted_tweet: null,
+  };
+}
+const row = (id: string, o = {}, source = "q") => core.normalizeTweet(raw(id, o), source)!;
+
+Deno.test("parses X dates", () => {
+  assertEquals(core.parseTwitterDate("Thu Feb 05 04:18:34 +0000 2026"), "2026-02-05T04:18:34.000Z");
+  assertEquals(core.parseTwitterDate("Thu Feb 05 06:18:34 +0200 2026"), "2026-02-05T04:18:34.000Z");
+  assertEquals(core.parseTwitterDate("2021-01-01T23:45:21.000000Z"), "2021-01-01T23:45:21.000Z");
+  assertEquals(core.parseTwitterDate(null), null);
+});
+
+Deno.test("normalizes quote tweets, including unavailable originals", () => {
+  const q = row("2", { quoted: { id: "1", text: "orig", author: { userName: "big" } } });
+  assert(q.is_quote);
+  assertEquals(q.quoted_id, "1");
+  assertEquals(q.quoted_author, "big");
+  const gone = row("3", { quoted: { id: "9", text: null, unavailable: true } });
+  assert(gone.is_quote);
+  assertEquals(gone.quoted_author, null);
+  assertEquals(core.normalizeTweet({ text: "no id" }, "x"), null);
+});
+
+Deno.test("score favours small accounts with the same engagement", () => {
+  assert(core.score(row("a", { followers: 1000, likes: 1000 })) > core.score(row("b", { followers: 1_000_000, likes: 1000 })));
+});
+
+Deno.test("report: quotes vs originals, winners and candidates", () => {
+  const rows = [
+    row("1", { author: "big", followers: 100_000, likes: 500, quotes: 40, hoursAgo: 3 }),
+    row("2", { author: "small", followers: 500, likes: 900, quoted: { id: "1", text: "x", author: { userName: "big" } } }),
+    row("3", { author: "me", likes: 5 }, "own"),
+    row("4", { author: "old", hoursAgo: 30 }),
+  ];
+  const r = core.buildReport(rows, "me", NOW);
+  assertEquals(r.counts.quotes, 1);
+  assertEquals(r.top_quotes[0].author, "small");
+  assertEquals(r.winners_total, 1);
+  assertEquals(r.winners[0].original.author, "big");
+  assertEquals(r.own.length, 1);
+  assertEquals(r.candidates.map((c) => c.author), ["big"]); // not own, not a quote, not too old
+});
+
+Deno.test("candidates skip already-drafted posts and keep velocity order", () => {
+  const rows = [row("1", { likes: 10, hoursAgo: 1 }), row("2", { likes: 1000, hoursAgo: 1 }), row("3", { likes: 500, hoursAgo: 1 })];
+  assertEquals(core.pickCandidates(rows, "me", NOW, new Set(["2"]), 5).map((r) => r.id), ["3", "1"]);
+});
+
+Deno.test("hottest originals by quote count", () => {
+  const rows = [row("1", { quotes: 5 }), row("2", { quotes: 50 }), row("3", { quotes: 0 })];
+  assertEquals(core.hottestOriginals(rows, NOW, 5), ["2", "1"]);
+});
+
+Deno.test("X weighted length counts URLs as 23 and CJK as 2", () => {
+  assertEquals(core.xLength("hello"), 5);
+  assertEquals(core.xLength("see https://example.com/a/very/long/path ok"), 4 + 23 + 3);
+  assertEquals(core.xLength("日本"), 4);
+});
+
+Deno.test("parseOptions keeps valid, unique, short options", () => {
+  const long = "x".repeat(300);
+  const out = core.parseOptions(JSON.stringify({ options: [
+    { text: "\"Great point\"", angle: "agree" }, { text: "great point", angle: "dup" }, { text: long, angle: "too long" }, { text: "", angle: "" },
+    { text: "Hot take", angle: "contrarian" },
+  ] }));
+  assertEquals(out.map((o) => o.text), ["Great point", "Hot take"]);
+  assertEquals(core.parseOptions("not json"), []);
+  assertEquals(core.parseOptions('Sure! {"options":[{"text":"hi","angle":"a"}]}').length, 1);
+});
+
+Deno.test("pickModel prefers the newest mini", () => {
+  assertEquals(core.pickModel(["gpt-4o", "gpt-5-mini", "gpt-6.2-mini", "gpt-6.2", "whisper-1"]), "gpt-6.2-mini");
+  assertEquals(core.pickModel(["gpt-5", "gpt-6.1"]), "gpt-6.1");
+  assertEquals(core.pickModel(["dall-e-3"]), null);
+});
+
+Deno.test("pacing: cap and gap", () => {
+  const p = { maxPerDay: 2, minGapMinutes: 30 };
+  assertEquals(core.nextPostAllowedAt([], p, NOW), NOW);
+  const tenMinAgo = new Date(NOW.getTime() - 10 * 60_000).toISOString();
+  assertEquals(core.nextPostAllowedAt([tenMinAgo], p, NOW)?.toISOString(), "2026-12-21T12:20:00.000Z");
+  assertEquals(core.nextPostAllowedAt([tenMinAgo], p, NOW, true), NOW);
+  assertEquals(core.nextPostAllowedAt([tenMinAgo, tenMinAgo], p, NOW), null);
+  const old = new Date(NOW.getTime() - 25 * 3_600_000).toISOString();
+  assertEquals(core.nextPostAllowedAt([old, old], p, NOW), NOW);
+});
+
+Deno.test("draft prompt includes voice, winners and the source", () => {
+  const rows = [row("2", { text: "Winning quote", quoted: { id: "1", text: "x", author: { userName: "big" } } })];
+  const r = core.buildReport(rows, "me", NOW);
+  const { system, user } = core.draftPrompt(row("9", { author: "big", text: "Big news" }), r, "Dry humour, short.", "me");
+  assert(system.includes("@me"));
+  assert(system.includes("Dry humour"));
+  assert(system.includes("Winning quote"));
+  assert(user.includes("Big news"));
+});
+
+Deno.test("sha256 and constant-time compare", async () => {
+  assertEquals(await core.sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  assert(core.safeEqual("abc", "abc"));
+  assert(!core.safeEqual("abc", "abd"));
+});

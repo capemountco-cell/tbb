@@ -1,0 +1,432 @@
+// Pure logic for the tbb bot: normalising GetXAPI tweets, scoring, the report,
+// picking quote candidates, the drafting prompt, pacing. No I/O here, so it is unit-tested.
+
+export const METRICS = ["likes", "retweets", "replies", "quotes", "views", "bookmarks"] as const;
+
+export interface TweetRow {
+  id: string;
+  url: string | null;
+  author: string | null;
+  author_followers: number | null;
+  text: string | null;
+  lang: string | null;
+  created_at: string | null;
+  is_quote: boolean;
+  is_reply: boolean;
+  has_media: boolean;
+  quoted_id: string | null;
+  quoted_author: string | null;
+  quoted_text: string | null;
+  source: string;
+  likes: number | null;
+  retweets: number | null;
+  replies: number | null;
+  quotes: number | null;
+  views: number | null;
+  bookmarks: number | null;
+}
+
+// deno-lint-ignore no-explicit-any
+type Json = any;
+
+const num = (v: Json): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.trunc(n) : null;
+};
+
+/** "Thu Feb 05 04:18:34 +0000 2026" or ISO 8601 -> ISO 8601 UTC. */
+export function parseTwitterDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const m = /^\w{3} (\w{3}) (\d{2}) (\d{2}):(\d{2}):(\d{2}) ([+-]\d{4}) (\d{4})$/.exec(value);
+  if (m) {
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const mon = months.indexOf(m[1]);
+    if (mon < 0) return null;
+    const sign = m[6][0] === "-" ? -1 : 1;
+    const offMin = sign * (Number(m[6].slice(1, 3)) * 60 + Number(m[6].slice(3, 5)));
+    const t = Date.UTC(Number(m[7]), mon, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5])) - offMin * 60000;
+    return new Date(t).toISOString();
+  }
+  const t = Date.parse(value);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+}
+
+export function normalizeTweet(t: Json, source: string): TweetRow | null {
+  if (!t || t.id === undefined || t.id === null) return null;
+  const author = t.author ?? {};
+  const quoted = t.quoted_tweet ?? null;
+  const entities = t.entities ?? {};
+  return {
+    id: String(t.id),
+    url: t.url ?? t.twitterUrl ?? (author.userName ? `https://x.com/${author.userName}/status/${t.id}` : null),
+    author: author.userName ?? null,
+    author_followers: num(author.followers),
+    text: t.text ?? null,
+    lang: t.lang ?? null,
+    created_at: parseTwitterDate(t.createdAt),
+    is_quote: quoted !== null,
+    is_reply: Boolean(t.isReply),
+    has_media: (Array.isArray(t.media) ? t.media.length > 0 : Boolean(t.media)) ||
+      (Array.isArray(entities.media) && entities.media.length > 0),
+    quoted_id: quoted?.id != null ? String(quoted.id) : null,
+    quoted_author: quoted && !quoted.unavailable ? (quoted.author?.userName ?? null) : null,
+    quoted_text: quoted?.text ?? null,
+    source,
+    likes: num(t.likeCount),
+    retweets: num(t.retweetCount),
+    replies: num(t.replyCount),
+    quotes: num(t.quoteCount),
+    views: num(t.viewCount),
+    bookmarks: num(t.bookmarkCount),
+  };
+}
+
+// ---- scoring ---------------------------------------------------------------
+export const WEIGHTS = { likes: 1, retweets: 2, quotes: 3, replies: 1.5, bookmarks: 1.5 } as const;
+
+type Metrics = Pick<TweetRow, "likes" | "retweets" | "quotes" | "replies" | "bookmarks">;
+
+export function weightedEngagement(r: Metrics): number {
+  return (r.likes ?? 0) * WEIGHTS.likes + (r.retweets ?? 0) * WEIGHTS.retweets + (r.quotes ?? 0) * WEIGHTS.quotes +
+    (r.replies ?? 0) * WEIGHTS.replies + (r.bookmarks ?? 0) * WEIGHTS.bookmarks;
+}
+
+/** Engagement relative to audience: small accounts that punch above their weight rank too. */
+export function score(r: TweetRow): number {
+  return weightedEngagement(r) / Math.sqrt(Math.max(r.author_followers ?? 0, 100));
+}
+
+export function engagementRate(r: TweetRow): number | null {
+  return r.views ? weightedEngagement(r) / r.views : null;
+}
+
+export function hoursOld(r: Pick<TweetRow, "created_at">, now: Date): number | null {
+  if (!r.created_at) return null;
+  return Math.max((now.getTime() - Date.parse(r.created_at)) / 3_600_000, 0.25);
+}
+
+export function velocity(r: TweetRow, now: Date): number | null {
+  const h = hoursOld(r, now);
+  return h ? weightedEngagement(r) / h : null;
+}
+
+export function median(xs: number[]): number {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+// ---- features --------------------------------------------------------------
+export function lengthBucket(text: string | null): string {
+  const n = [...(text ?? "")].length;
+  if (n <= 50) return "0–50 chars";
+  if (n <= 100) return "51–100 chars";
+  if (n <= 180) return "101–180 chars";
+  return "181+ chars";
+}
+
+export function features(r: TweetRow): Record<string, string> {
+  const text = r.text ?? "";
+  const d = r.created_at ? new Date(r.created_at) : null;
+  const lines = text.split("\n").filter((l) => l.trim());
+  return {
+    "Length": lengthBucket(text),
+    "Asks a question": text.includes("?") ? "Yes" : "No",
+    "Has media": r.has_media ? "Yes" : "No",
+    "Line breaks": lines.length > 1 ? "Yes" : "No",
+    "Hour (UTC)": d ? `${String(d.getUTCHours()).padStart(2, "0")}:00` : "Unknown",
+  };
+}
+
+export interface PatternValue { value: string; count: number; median: number }
+export interface Pattern { feature: string; values: PatternValue[] }
+
+export function patterns(rows: TweetRow[], minCount = 5): Pattern[] {
+  const buckets = new Map<string, Map<string, number[]>>();
+  for (const r of rows) {
+    const s = score(r);
+    for (const [f, v] of Object.entries(features(r))) {
+      if (!buckets.has(f)) buckets.set(f, new Map());
+      const m = buckets.get(f)!;
+      if (!m.has(v)) m.set(v, []);
+      m.get(v)!.push(s);
+    }
+  }
+  const out: Pattern[] = [];
+  for (const [feature, m] of buckets) {
+    const values = [...m].filter(([, s]) => s.length >= minCount)
+      .map(([value, s]) => ({ value, count: s.length, median: round(median(s), 2) }))
+      .sort((a, b) => b.median - a.median);
+    if (values.length >= 2) out.push({ feature, values });
+  }
+  return out;
+}
+
+const round = (x: number, d = 1) => Math.round(x * 10 ** d) / 10 ** d;
+
+// ---- report ----------------------------------------------------------------
+export interface TweetLite {
+  id: string; url: string | null; author: string | null; text: string | null; created_at: string | null;
+  likes: number; retweets: number; replies: number; quotes: number; views: number;
+  score: number; quoted_author?: string | null; quoted_text?: string | null;
+  per_hour?: number; age_hours?: number; kind?: string;
+}
+
+export function lite(r: TweetRow, now?: Date): TweetLite {
+  const out: TweetLite = {
+    id: r.id, url: r.url, author: r.author, text: r.text, created_at: r.created_at,
+    likes: r.likes ?? 0, retweets: r.retweets ?? 0, replies: r.replies ?? 0, quotes: r.quotes ?? 0,
+    views: r.views ?? 0, score: round(score(r), 2),
+  };
+  if (r.is_quote) {
+    out.quoted_author = r.quoted_author;
+    out.quoted_text = r.quoted_text;
+  }
+  if (now) {
+    out.per_hour = round(velocity(r, now) ?? 0, 1);
+    out.age_hours = round(hoursOld(r, now) ?? 0, 1);
+  }
+  out.kind = r.is_quote ? "quote" : r.is_reply ? "reply" : "post";
+  return out;
+}
+
+export interface Report {
+  generated_at: string;
+  window_days: number;
+  counts: { tweets: number; quotes: number; originals: number };
+  comparison: { type: string; count: number; median_score: number; median_rate_pct: number | null }[];
+  top_quotes: TweetLite[];
+  winners: { quote: TweetLite; original: TweetLite; ratio: number }[];
+  winners_total: number;
+  pairs_total: number;
+  patterns: Pattern[];
+  candidates: TweetLite[];
+  own: TweetLite[];
+}
+
+export const CANDIDATE_MAX_AGE_HOURS = 12;
+
+export function isOwn(r: TweetRow, account: string): boolean {
+  return r.source === "own" || (!!account && (r.author ?? "").toLowerCase() === account.toLowerCase());
+}
+
+export function buildReport(rows: TweetRow[], account: string, now: Date, days = 7, top = 15): Report {
+  const since = now.getTime() - days * 86_400_000;
+  const inWindow = rows.filter((r) => r.created_at && Date.parse(r.created_at) >= since);
+  const others = inWindow.filter((r) => !isOwn(r, account));
+  const quotes = others.filter((r) => r.is_quote);
+  const originals = others.filter((r) => !r.is_quote && !r.is_reply);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+
+  const cmp = (type: string, g: TweetRow[]) => {
+    const rates = g.map(engagementRate).filter((x): x is number => x !== null);
+    return {
+      type, count: g.length, median_score: round(median(g.map(score)), 2),
+      median_rate_pct: rates.length ? round(median(rates) * 100, 2) : null,
+    };
+  };
+
+  const pairs = quotes.filter((q) => q.quoted_id && byId.has(q.quoted_id)).map((q) => ({ q, o: byId.get(q.quoted_id!)! }));
+  const wins = pairs.filter(({ q, o }) => weightedEngagement(q) > weightedEngagement(o))
+    .map(({ q, o }) => ({ quote: lite(q), original: lite(o), ratio: round(weightedEngagement(q) / Math.max(weightedEngagement(o), 1), 1) }))
+    .sort((a, b) => b.ratio - a.ratio);
+
+  return {
+    generated_at: now.toISOString(),
+    window_days: days,
+    counts: { tweets: others.length, quotes: quotes.length, originals: originals.length },
+    comparison: [cmp("Quote tweets", quotes), cmp("Original posts", originals)],
+    top_quotes: [...quotes].sort((a, b) => score(b) - score(a)).slice(0, top).map((r) => lite(r)),
+    winners: wins.slice(0, top),
+    winners_total: wins.length,
+    pairs_total: pairs.length,
+    patterns: patterns(quotes),
+    candidates: pickCandidates(rows, account, now, new Set(), 10).map((r) => lite(r, now)),
+    own: inWindow.filter((r) => isOwn(r, account)).sort((a, b) => score(b) - score(a)).slice(0, top).map((r) => lite(r)),
+  };
+}
+
+/** Fresh originals (not ours, not already drafted) still climbing, fastest first. */
+export function pickCandidates(rows: TweetRow[], account: string, now: Date, exclude: Set<string>, limit: number): TweetRow[] {
+  return rows
+    .filter((r) => !r.is_quote && !r.is_reply && !isOwn(r, account) && !exclude.has(r.id))
+    .filter((r) => (hoursOld(r, now) ?? 99) <= CANDIDATE_MAX_AGE_HOURS)
+    .sort((a, b) => (velocity(b, now) ?? 0) - (velocity(a, now) ?? 0))
+    .slice(0, limit);
+}
+
+/** The originals drawing the most quotes recently: worth pulling their top quote tweets. */
+export function hottestOriginals(rows: TweetRow[], now: Date, limit: number, hours = 48): string[] {
+  return rows
+    .filter((r) => !r.is_quote && (r.quotes ?? 0) > 0 && (hoursOld(r, now) ?? 999) <= hours)
+    .sort((a, b) => (b.quotes ?? 0) - (a.quotes ?? 0) || weightedEngagement(b) - weightedEngagement(a))
+    .slice(0, limit)
+    .map((r) => r.id);
+}
+
+// ---- X text length ---------------------------------------------------------
+const URL_RE = /https?:\/\/\S+/g;
+
+/** X's weighted length: most Latin text counts 1 per char, CJK/emoji 2, any URL 23. */
+export function xLength(text: string): number {
+  let n = 0;
+  const withoutUrls = text.replace(URL_RE, () => {
+    n += 23;
+    return "";
+  });
+  for (const ch of withoutUrls) {
+    const c = ch.codePointAt(0)!;
+    const light = c <= 4351 || (c >= 8192 && c <= 8205) || (c >= 8208 && c <= 8223) || (c >= 8242 && c <= 8247);
+    n += light ? 1 : 2;
+  }
+  return n;
+}
+
+export const MAX_TWEET = 280;
+
+// ---- drafting prompt -------------------------------------------------------
+export interface DraftOption { text: string; angle: string }
+
+export function draftPrompt(source: TweetRow, report: Report | null, voice: string, account: string, options = 3) {
+  const lines: string[] = [];
+  lines.push(`You write quote tweets for the X account @${account || "me"}.`);
+  lines.push(`Goal: maximise likes, reposts and replies on the quote tweet while staying credible.`);
+  lines.push("");
+  lines.push("Rules:");
+  lines.push(`- Each option must be at most 260 characters. No hashtags. No links. Do not @mention anyone.`);
+  lines.push("- Write in the same language as the post being quoted.");
+  lines.push("- Add something: a sharp take, a useful fact you are sure of, a contrarian angle, a punchline, or a question that invites replies. Never just restate the post.");
+  lines.push("- Never invent facts, numbers, quotes or events. No insults, harassment, slurs, or claims about private individuals.");
+  lines.push("- If the post is about a death, tragedy, violence, a disaster, or anything where a quote tweet would look exploitative, return an empty options list.");
+  lines.push(`- Return ${options} options with different angles, best first.`);
+  if (voice.trim()) {
+    lines.push("");
+    lines.push("The account's voice and style notes:");
+    lines.push(voice.trim());
+  }
+  if (report) {
+    const best = report.top_quotes.slice(0, 8);
+    if (best.length) {
+      lines.push("");
+      lines.push("Quote tweets that performed best recently (score = engagement relative to follower count):");
+      for (const q of best) lines.push(`- [score ${q.score}] ${oneLine(q.text, 220)}`);
+    }
+    const tips: string[] = [];
+    for (const p of report.patterns) {
+      const top = p.values[0], low = p.values[p.values.length - 1];
+      if (top && low && top.median > low.median * 1.2) tips.push(`${p.feature}: "${top.value}" beats "${low.value}"`);
+    }
+    if (tips.length) {
+      lines.push("");
+      lines.push("Patterns in winning quote tweets: " + tips.join("; ") + ".");
+    }
+    const own = report.own.slice(0, 5);
+    if (own.length) {
+      lines.push("");
+      lines.push("This account's own best recent posts (match this voice):");
+      for (const o of own) lines.push(`- ${oneLine(o.text, 200)}`);
+    }
+  }
+  const system = lines.join("\n");
+  const user = [
+    `Post to quote, by @${source.author} (${source.author_followers ?? "?"} followers),`,
+    `${source.likes ?? 0} likes, ${source.retweets ?? 0} reposts, ${source.quotes ?? 0} quotes so far:`,
+    "",
+    source.text ?? "",
+  ].join("\n");
+  return { system, user };
+}
+
+export const DRAFT_SCHEMA = {
+  name: "quote_tweet_options",
+  strict: true,
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["options"],
+    properties: {
+      options: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["text", "angle"],
+          properties: { text: { type: "string" }, angle: { type: "string" } },
+        },
+      },
+    },
+  },
+};
+
+/** Parse the model's JSON and keep only options that are postable. */
+export function parseOptions(content: string | null | undefined): DraftOption[] {
+  if (!content) return [];
+  let data: Json;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    const m = /\{[\s\S]*\}/.exec(content);
+    if (!m) return [];
+    try {
+      data = JSON.parse(m[0]);
+    } catch {
+      return [];
+    }
+  }
+  const raw = Array.isArray(data?.options) ? data.options : [];
+  const seen = new Set<string>();
+  const out: DraftOption[] = [];
+  for (const o of raw) {
+    let text = typeof o?.text === "string" ? o.text.trim() : "";
+    text = text.replace(/^["“]|["”]$/g, "").trim();
+    if (!text || xLength(text) > MAX_TWEET || seen.has(text.toLowerCase())) continue;
+    seen.add(text.toLowerCase());
+    out.push({ text, angle: typeof o?.angle === "string" ? o.angle.trim() : "" });
+  }
+  return out;
+}
+
+/** Pick a fallback model id from OpenAI's model list: newest "gpt-N-mini", else newest "gpt-N". */
+export function pickModel(ids: string[]): string | null {
+  const ver = (id: string) => (/^gpt-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? "0").split(".").map(Number);
+  const cmp = (a: string, b: string) => {
+    const [x, y] = [ver(a), ver(b)];
+    return (y[0] - x[0]) || ((y[1] ?? 0) - (x[1] ?? 0));
+  };
+  const minis = ids.filter((i) => /^gpt-\d+(\.\d+)?-mini$/.test(i)).sort(cmp);
+  if (minis.length) return minis[0];
+  const base = ids.filter((i) => /^gpt-\d+(\.\d+)?$/.test(i)).sort(cmp);
+  return base[0] ?? null;
+}
+
+// ---- pacing ----------------------------------------------------------------
+export interface Pacing { maxPerDay: number; minGapMinutes: number }
+
+/** When the next post may go out, or null if the 24h cap is reached. */
+export function nextPostAllowedAt(postedTimes: string[], pacing: Pacing, now: Date, ignoreGap = false): Date | null {
+  const dayAgo = now.getTime() - 86_400_000;
+  const recent = postedTimes.map((t) => Date.parse(t)).filter((t) => t >= dayAgo).sort((a, b) => a - b);
+  if (recent.length >= pacing.maxPerDay) return null;
+  if (ignoreGap || !recent.length) return now;
+  const next = recent[recent.length - 1] + pacing.minGapMinutes * 60_000;
+  return new Date(Math.max(next, now.getTime()));
+}
+
+function oneLine(text: string | null, n: number): string {
+  const t = (text ?? "").replace(/\s+/g, " ").trim();
+  return t.length <= n ? t : t.slice(0, n - 1) + "…";
+}
+
+export async function sha256Hex(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}

@@ -1,89 +1,65 @@
-# Twitter bot (tbb)
+# TBB — Twitter bot
 
-A bot that watches Twitter/X around the clock, works out which posts do well (with a focus on
-**quote tweets**), and posts for you from a queue under your own account. It talks to X
-through [GetXAPI](https://getxapi.com). It is plain Python 3.11+ and needs no packages.
+TBB watches X around the clock and learns which posts do well, with a focus on **quote tweets**.
+It drafts new quote tweets with OpenAI and posts them under your account. You run it from a native iPhone app.
 
-## What it does
-
-Every 30 minutes (you can change this) the bot:
-
-1. **Collects** posts:
-   - It searches each of your watch topics twice: once for quote tweets (`filter:quote`) and once for original posts.
-   - It reads the timelines of accounts you want to learn from, and your own timeline.
-   - **Quote dives:** it takes the originals that are drawing the most quotes and pulls their top quote tweets, to see which angles win.
-2. **Stores** every post in SQLite, with a new engagement snapshot each time it sees the post again. Over time this shows how fast each post grows.
-3. **Reports** every 6 hours to `data/reports/latest.md`:
-   - Quote tweets compared with original posts.
-   - The top quote tweets, scored by engagement relative to the author's follower count, so small accounts that do well show up too.
-   - Quote tweets that got **more engagement than the post they quoted**, and by how much.
-   - What winning quote tweets have in common: length, questions, media, line breaks, hour of day, weekday.
-   - **Quote candidates right now:** originals under 12 hours old that are still climbing. Quote these early.
-   - How your own account's posts did.
-4. **Posts** the next item in your queue, at least 90 minutes after the last post and no more than 8 posts a day.
-   **Dry run is on by default.** Nothing is sent to X until you set `TWITTER_DRY_RUN=false`.
-
-## Setup
-
-```sh
-cp .env.example .env    # then fill it in
+```
+iPhone app (SwiftUI)  ──x-tbb-token──▶  Supabase edge function tbb-api  ──▶  GetXAPI (read X, post)
+                                         │  pg_cron every 5 min              OpenAI (write drafts)
+                                         └─ Postgres tables tbb_* (fillsign project)
 ```
 
-| Variable | What it is |
+## How it works
+
+1. **Scan.** Every 30 minutes (you can change this) the server collects posts:
+   - It searches your topics twice, once for quote tweets and once for normal posts.
+   - It reads the accounts you want to learn from, and your own account.
+   - It pulls the top quote tweets of the posts drawing the most quotes.
+2. **Learn.** It scores every post by engagement relative to the author's follower count, so small accounts that do well show up too. From that it builds a report:
+   - quote tweets compared with normal posts
+   - top quote tweets
+   - quote tweets that beat the post they quoted
+   - patterns that win: length, questions, media, line breaks, hour of day
+   - posts taking off right now
+3. **Draft.** For the fastest-climbing fresh posts, OpenAI writes 3 quote-tweet options each. The prompt includes what is winning in your niche, your own best posts and your voice notes. Sensitive topics such as tragedies are declined.
+4. **Post.** Each draft waits for you for 30 minutes (you can change this). In that time you can post it, edit it or skip it. If you don't respond, the best option is **posted automatically**. Posting is paced: by default at most 24 posts a day, at least 30 minutes apart.
+   - **Dry run is on by default.** Turn it off in the app (Settings → Posting) to post for real.
+
+## Server keys
+
+The keys live only in Supabase, under **fillsign → Edge Functions → Secrets**. They never go on the phone.
+
+| Secret | What it is |
 |---|---|
-| `TWITTER_GETXAPI_KEY` | Your GetXAPI key. It has its own name so it doesn't clash with `GETXAPI_KEY`, which the xvideo app uses. |
-| `TWITTER_BOT_ACCOUNT` | The account to post as, without `@`. |
-| `TWITTER_AUTH_TOKEN` | That account's `auth_token` cookie. Only needed for posting. |
-| `TWITTER_WATCH_QUERIES` | Search queries separated by `\|`. Search operators work, for example `AI agents min_faves:200 lang:en`. |
-| `TWITTER_WATCH_ACCOUNTS` | Accounts to learn from, separated by `\|`. |
-| `TWITTER_DRY_RUN` | `true` (the default) logs what would be posted. Set it to `false` to post for real. |
-| `TWITTER_DAILY_CALL_BUDGET` | The most API calls per day (default 1000, about $1). The bot stops reading when it reaches this. |
+| `TWITTER_GETXAPI_KEY` | Your GetXAPI key. It has its own name so it doesn't clash with the xvideo app's `GETXAPI_KEY`. |
+| `TWITTER_OPENAI_API_KEY` | A separate OpenAI key just for this bot. Create it at platform.openai.com → API keys. |
+| `TWITTER_AUTH_TOKEN` | The `auth_token` cookie of the X account the bot posts as. Only needed for live posting. |
+| `TWITTER_CT0`, `TWITTER_PROXY` | Optional. `ct0` saves a lookup on each post. `TWITTER_PROXY` is a sticky residential proxy for posting. |
 
-All the settings are listed in `.env.example`.
+## Repository layout
 
-## Usage
+- `supabase/migrations/`: the `tbb_*` tables (row-level security on, service role only), the cron secret in Vault, and the `pg_cron` schedules.
+- `supabase/functions/tbb-api/`: the edge function.
+  - `core.ts` is the pure logic, tested in `core_test.ts`.
+  - `services.ts` calls GetXAPI and OpenAI.
+  - `index.ts` holds the routes and the cycle.
+- `ios/`: the SwiftUI app (iOS 17+), with its project generated by XcodeGen from `project.yml`.
+- `.github/workflows/ci.yml`: runs the Deno tests, then on a macOS runner builds the app, runs the unit tests, and uploads an unsigned `TBB.ipa` as a workflow artifact.
 
-```sh
-python -m twitterbot collect                 # run one collection cycle now
-python -m twitterbot report --print          # write and show the report
-python -m twitterbot queue add "My take: …" --quote https://x.com/user/status/123
-python -m twitterbot queue add "Agreed!" --reply-to 123 --not-before 2026-12-22T15:00:00Z
-python -m twitterbot queue list
-python -m twitterbot post                    # post the next due item (if pacing allows)
-python -m twitterbot status                  # API calls used today, queue size
-python -m twitterbot run                     # 24/7 mode: all of the above, forever
-```
+## Installing the app
 
-## Running it 24/7
+1. Download `TBB-ipa` from the latest green CI run.
+2. Sideload it, for example with AltStore or Sideloadly. Those tools sign it with your Apple ID.
+3. Open TBB and tap **Pair this iPhone**. The first device to pair owns the bot.
+   - To pair a different phone later, delete the `app` row in `tbb_auth`.
 
-The bot has to run on a machine that stays on. Use any always-on host: a small VPS, Railway,
-Fly.io or a home server. Keep `data/` on persistent storage, because it holds the database,
-the queue and the reports.
+## Local checks
 
 ```sh
-docker build -t twitterbot .
-docker run -d --restart unless-stopped --env-file .env -v twitterbot-data:/data --name twitterbot twitterbot
-docker logs -f twitterbot
+deno test supabase/functions/tbb-api/core_test.ts
+cd ios && xcodegen generate && xcodebuild test -project TBB.xcodeproj -scheme TBB -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
-## Costs
+## Risks
 
-GetXAPI charges about $0.001 per read call and $0.002 per post. The defaults are 2 topics,
-3 quote dives, your own timeline, and a cycle every 30 minutes. That comes to roughly
-8 calls a cycle, or about 400 calls a day: around **$0.40 a day**.
-
-## Tests
-
-```sh
-python -m unittest -v
-```
-
-## Caveats
-
-- **Posting risk.** Posting with an `auth_token` cookie through a third-party API is not X's
-  official API. X can rate-limit, lock or suspend accounts that post automatically.
-  - Keep the pacing conservative.
-  - Consider a dedicated sticky residential proxy (`TWITTER_PROXY`).
-  - Mark the account as automated in X's settings.
-- **The cookie is a full login.** Treat `TWITTER_AUTH_TOKEN` like a password, and never commit
-  `.env`. Logging out of X in that browser makes the token invalid.
+Automated posting with a login cookie is not X's official API. Posting a lot raises the chance that X limits or suspends the account. Keep the spacing between posts, mark the account as automated in X's settings, and consider a proxy.
