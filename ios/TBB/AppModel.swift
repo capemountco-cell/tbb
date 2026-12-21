@@ -171,6 +171,7 @@ final class AppModel: ObservableObject {
     }
 
     private func handle(_ error: Error) {
+        if error is CancellationError { return }
         if case APIError.unauthorized = error { unpair() }
         show(error.localizedDescription, error: true)
     }

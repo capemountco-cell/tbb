@@ -186,6 +186,17 @@ final class APIClientTests: XCTestCase {
         }
     }
 
+    func testCancelledRequestIsNotAnError() async {
+        let c = APIClient(baseURL: base, token: "t", session: session)
+        MockURLProtocol.handler = { _ in Thread.sleep(forTimeInterval: 0.5); return (200, Data(Fixtures.state.utf8)) }
+        let task = Task { try await c.state() }
+        try? await Task.sleep(for: .milliseconds(100))
+        task.cancel()
+        do { _ = try await task.value; XCTFail("expected cancellation") } catch {
+            XCTAssertTrue(error is CancellationError, "got \(error)")
+        }
+    }
+
     func testPairing() async throws {
         MockURLProtocol.handler = { _ in (200, Data(#"{"ok":true}"#.utf8)) }
         try await APIClient.pair(baseURL: base, token: String(repeating: "a", count: 64), session: session)

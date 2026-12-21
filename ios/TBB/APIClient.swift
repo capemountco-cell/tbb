@@ -115,6 +115,8 @@ struct APIClient {
         do {
             (data, resp) = try await session.data(for: req)
         } catch {
+            // A refresh that SwiftUI cancelled (pull-to-refresh, tab switch) is not a failure.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             throw APIError.transport(error.localizedDescription)
         }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
