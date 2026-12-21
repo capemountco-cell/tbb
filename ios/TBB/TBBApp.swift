@@ -115,7 +115,7 @@ struct PairingView: View {
                 Text("Connect your bot")
                     .font(.largeTitle.weight(.bold))
                     .foregroundStyle(Theme.text)
-                Text("TBB watches X around the clock, learns which quote tweets win, drafts new ones with OpenAI and posts them for you. Your keys stay on the server — this phone only gets a private pairing token.")
+                Text("Tweet watches X around the clock, learns which quote tweets win, drafts new ones with OpenAI and posts them for you. Your keys stay on the server — this phone only gets a private pairing token.")
                     .font(.body)
                     .foregroundStyle(Theme.muted)
                 VStack(alignment: .leading, spacing: 8) {

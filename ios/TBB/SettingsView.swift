@@ -162,6 +162,8 @@ struct SettingsView: View {
         Section {
             LabeledContent("Server", value: model.baseURL.host ?? "")
                 .frame(minHeight: 44)
+            LabeledContent("App version", value: AppInfo.version)
+                .frame(minHeight: 44)
             Button("Unpair this iPhone", role: .destructive) { confirmUnpair = true }
                 .frame(minHeight: 44)
                 .confirmationDialog("Unpair this iPhone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
@@ -235,5 +237,15 @@ struct ListEditor: View {
         guard !v.isEmpty, !items.contains(v) else { return }
         items.append(v)
         newItem = ""
+    }
+}
+
+enum AppInfo {
+    /// "1.0.42 (42)": marketing version and build number, both set from the CI run number.
+    static var version: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? "?"
+        return "\(short) (\(build))"
     }
 }

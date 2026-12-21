@@ -19,7 +19,7 @@ targets:
     info:
       path: TBB/Info.plist
       properties:
-        CFBundleDisplayName: TBB
+        CFBundleDisplayName: Tweet
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
