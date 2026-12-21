@@ -430,3 +430,12 @@ export function safeEqual(a: string, b: string): boolean {
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return d === 0;
 }
+
+/** After a real post: which handle to save as the account, and whether it disagrees with the saved one. */
+export function accountFromOwnPost(saved: string, author: string | null | undefined): { set: string | null; mismatch: boolean } {
+  const a = (author ?? "").trim().replace(/^@/, "");
+  if (!a) return { set: null, mismatch: false };
+  const s = (saved ?? "").trim().replace(/^@/, "");
+  if (!s) return { set: a, mismatch: false };
+  return { set: null, mismatch: s.toLowerCase() !== a.toLowerCase() };
+}

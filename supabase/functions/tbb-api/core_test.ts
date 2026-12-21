@@ -120,3 +120,10 @@ Deno.test("sha256 and constant-time compare", async () => {
   assert(core.safeEqual("abc", "abc"));
   assert(!core.safeEqual("abc", "abd"));
 });
+
+Deno.test("accountFromOwnPost", () => {
+  assertEquals(core.accountFromOwnPost("", "Alice"), { set: "Alice", mismatch: false });
+  assertEquals(core.accountFromOwnPost("alice", "Alice"), { set: null, mismatch: false });
+  assertEquals(core.accountFromOwnPost("@bob", "Alice"), { set: null, mismatch: true });
+  assertEquals(core.accountFromOwnPost("", null), { set: null, mismatch: false });
+});

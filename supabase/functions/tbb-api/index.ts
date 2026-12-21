@@ -249,6 +249,7 @@ async function postOne(s: Json, x: GetXAPI, draftId?: string): Promise<Json> {
     const tweetId = res?.id ? String(res.id) : null;
     await db.from("tbb_drafts").update({ status: "posted", final_text: text, posted_at: new Date().toISOString(), posted_tweet_id: tweetId, decided_by: decided, error: null }).eq("id", draft.id);
     await logRun("post", { draft: draft.id, tweet: tweetId });
+    if (tweetId) await learnAccount(s, x, tweetId);
     return { posted: true, draft_id: draft.id, tweet_id: tweetId };
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 0;
@@ -259,6 +260,24 @@ async function postOne(s: Json, x: GetXAPI, draftId?: string): Promise<Json> {
     await db.from("tbb_drafts").update({ status: "failed", error: (e as Error).message.slice(0, 500), decided_by: decided }).eq("id", draft.id);
     await logRun("error", { stage: "post", draft: draft.id, error: (e as Error).message.slice(0, 500) });
     return { posted: false, reason: (e as Error).message };
+  }
+}
+
+/** The auth_token can't be asked whose it is, so read the author off our own new post. */
+async function learnAccount(s: Json, x: GetXAPI, tweetId: string) {
+  try {
+    const t = await x.tweet(tweetId);
+    const { set, mismatch } = core.accountFromOwnPost(s.account, t?.author?.userName);
+    if (set) {
+      await db.from("tbb_settings").update({ account: set, updated_at: new Date().toISOString() }).eq("id", 1);
+      s.account = set;
+      await logRun("account", { account: set, learned_from: tweetId });
+    } else if (mismatch) {
+      await logRun("error", { stage: "account", error: `Posts go out as @${t.author.userName}, but Settings says @${s.account}. Fix the handle in Settings or the TWITTER_AUTH_TOKEN secret.` });
+    }
+    if (t) await storeTweets([t], "own");
+  } catch (e) {
+    console.error("learnAccount", e);
   }
 }
 

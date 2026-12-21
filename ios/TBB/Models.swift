@@ -248,6 +248,8 @@ extension RunLog {
             return "Drafted \(n) quote tweet\(n == 1 ? "" : "s")"
         case "post":
             return (summary["dry_run"] ?? summary["dryRun"]) == .bool(true) ? "Dry run post" : "Posted to X"
+        case "account":
+            return "Posting as @\(summary["account"]?.string ?? "?")"
         case "error":
             return summary["error"]?.string ?? "Error"
         default:

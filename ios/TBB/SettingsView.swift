@@ -56,13 +56,13 @@ struct SettingsView: View {
         Section {
             HStack {
                 Text("@").foregroundStyle(Theme.muted)
-                TextField("yourhandle", text: s.account)
+                TextField("filled in after the first real post", text: s.account)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
             .frame(minHeight: 44)
         } header: { Text("X account to post as") } footer: {
-            Text("The auth_token secret on the server must belong to this account.")
+            Text("Leave it empty and the bot fills it in from its first real post. If it doesn't match the account the auth_token secret posts as, you'll see a warning under Activity.")
         }
 
         Section {

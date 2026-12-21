@@ -105,6 +105,12 @@ export class GetXAPI {
     return this.page("/twitter/user/tweets", { userName });
   }
 
+  /** One tweet by id, or null. */
+  async tweet(id: string): Promise<Json> {
+    const d = this.unwrap(await this.req("GET", "/twitter/tweet/detail", { id }));
+    return d?.tweet ?? (Array.isArray(d?.tweets) ? d.tweets[0] : d) ?? null;
+  }
+
   async createTweet(p: { authToken: string; text: string; quoteUrl?: string | null; ct0?: string; proxy?: string }) {
     const body: Json = { auth_token: p.authToken, text: p.text };
     if (p.quoteUrl) body.quote_tweet_url = p.quoteUrl;
