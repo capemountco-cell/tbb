@@ -109,11 +109,19 @@ struct APIClient {
         return req
     }
 
+    static let retryable: Set<URLError.Code> = [.networkConnectionLost, .timedOut, .notConnectedToInternet, .cannotConnectToHost]
+
     func send<T: Decodable>(_ method: String, _ path: String, body: Encodable? = nil) async throws -> T {
         let req = try makeRequest(method, path, body: body)
         let data: Data, resp: URLResponse
         do {
-            (data, resp) = try await session.data(for: req)
+            do {
+                (data, resp) = try await session.data(for: req)
+            } catch let e as URLError where method == "GET" && APIClient.retryable.contains(e.code) {
+                // Coming back from the background often drops the first connection: try a read once more.
+                try await Task.sleep(nanoseconds: 700_000_000)
+                (data, resp) = try await session.data(for: req)
+            }
         } catch {
             // A refresh that SwiftUI cancelled (pull-to-refresh, tab switch) is not a failure.
             if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }

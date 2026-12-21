@@ -101,6 +101,8 @@ final class DecodingTests: XCTestCase {
 /// Intercepts URLSession requests so the API client can be tested without a network.
 final class MockURLProtocol: URLProtocol {
     static var handler: ((URLRequest) -> (Int, Data))?
+    /** When set, each request first takes one of these errors (front first) instead of a response. */
+    static var failures: [URLError.Code] = []
     static var lastRequest: URLRequest?
     static var lastBody: Data?
 
@@ -123,6 +125,10 @@ final class MockURLProtocol: URLProtocol {
         } else {
             Self.lastBody = request.httpBody
         }
+        if !Self.failures.isEmpty {
+            client?.urlProtocol(self, didFailWithError: URLError(Self.failures.removeFirst()))
+            return
+        }
         let (status, body) = Self.handler?(request) ?? (500, Data())
         let resp = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
@@ -137,6 +143,7 @@ final class APIClientTests: XCTestCase {
     let base = URL(string: "https://example.supabase.co/functions/v1/tbb-api")!
 
     override func setUp() {
+        MockURLProtocol.failures = []
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
         session = URLSession(configuration: config)
@@ -195,6 +202,19 @@ final class APIClientTests: XCTestCase {
         do { _ = try await task.value; XCTFail("expected cancellation") } catch {
             XCTAssertTrue(error is CancellationError, "got \(error)")
         }
+    }
+
+    func testDroppedConnectionIsRetriedOnce() async throws {
+        let c = APIClient(baseURL: base, token: "t", session: session)
+        MockURLProtocol.handler = { _ in (200, Data(Fixtures.state.utf8)) }
+        MockURLProtocol.failures = [.networkConnectionLost]
+        _ = try await c.state()
+        XCTAssertTrue(MockURLProtocol.failures.isEmpty)
+        MockURLProtocol.failures = [.networkConnectionLost, .networkConnectionLost]
+        do { _ = try await c.state(); XCTFail("expected error") } catch {
+            XCTAssertTrue(error is APIError, "got \(error)")
+        }
+        MockURLProtocol.failures = []
     }
 
     func testPairing() async throws {
