@@ -191,8 +191,14 @@ struct KeyRow: View {
 struct ListEditor: View {
     @Binding var items: [String]
     var placeholder: String
-    var prefix: String = ""
+    var prefix: String
     @State private var newItem = ""
+
+    init(items: Binding<[String]>, placeholder: String, prefix: String = "") {
+        _items = items
+        self.placeholder = placeholder
+        self.prefix = prefix
+    }
 
     var body: some View {
         ForEach(Array(items.enumerated()), id: \.offset) { i, item in

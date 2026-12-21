@@ -109,7 +109,7 @@ struct APIClient {
         return req
     }
 
-    func send<T: Decodable>(_ method: String, _ path: String, body: Encodable? = nil, as: T.Type = T.self) async throws -> T {
+    func send<T: Decodable>(_ method: String, _ path: String, body: Encodable? = nil) async throws -> T {
         let req = try makeRequest(method, path, body: body)
         let data: Data, resp: URLResponse
         do {
