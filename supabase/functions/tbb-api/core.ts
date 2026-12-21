@@ -298,6 +298,7 @@ export function draftPrompt(source: TweetRow, report: Report | null, voice: stri
   lines.push(`- Each option must be at most 260 characters. No hashtags. No links. Do not @mention anyone.`);
   lines.push("- Write in the same language as the post being quoted.");
   lines.push("- Add something: a sharp take, a useful fact you are sure of, a contrarian angle, a punchline, or a question that invites replies. Never just restate the post.");
+  lines.push("- Never use dashes as punctuation (no em dash, en dash or spaced hyphen). Use a comma or a full stop instead; dashes read as AI-written.");
   lines.push("- Never invent facts, numbers, quotes or events. No insults, harassment, slurs, or claims about private individuals.");
   lines.push("- If the post is about a death, tragedy, violence, a disaster, or anything where a quote tweet would look exploitative, return an empty options list.");
   lines.push(`- Return ${options} options with different angles, best first.`);
@@ -360,6 +361,18 @@ export const DRAFT_SCHEMA = {
   },
 };
 
+/** Em/en dashes and spaced hyphens read as AI-written: turn them into commas. Hyphenated words stay. */
+export function noDashes(text: string): string {
+  return text
+    .replace(/[ \t]*[\u2014\u2013\u2012\u2015][ \t]*/g, ", ")
+    .replace(/[ \t]+-{1,2}[ \t]+/g, ", ")
+    .replace(/^,\s*/gm, "")
+    .replace(/([,.!?:;])\s*,\s/g, "$1 ")
+    .replace(/,\s*$/gm, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 /** Parse the model's JSON and keep only options that are postable. */
 export function parseOptions(content: string | null | undefined): DraftOption[] {
   if (!content) return [];
@@ -380,7 +393,9 @@ export function parseOptions(content: string | null | undefined): DraftOption[] 
   const out: DraftOption[] = [];
   for (const o of raw) {
     let text = typeof o?.text === "string" ? o.text.trim() : "";
-    text = text.replace(/^["“]|["”]$/g, "").trim();
+    // Strip quotes only when they wrap the whole option, so a closing quote inside the text survives.
+    if (/^["“][\s\S]*["”]$/.test(text) && !/["“”]/.test(text.slice(1, -1))) text = text.slice(1, -1).trim();
+    text = noDashes(text);
     if (!text || xLength(text) > MAX_TWEET || seen.has(text.toLowerCase())) continue;
     seen.add(text.toLowerCase());
     out.push({ text, angle: typeof o?.angle === "string" ? o.angle.trim() : "" });

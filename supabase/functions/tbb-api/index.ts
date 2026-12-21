@@ -228,7 +228,7 @@ async function postOne(s: Json, x: GetXAPI, draftId?: string): Promise<Json> {
   const claimed: Json[] = await must(db.from("tbb_drafts").update({ status: "posting", posting_at: now.toISOString() }).eq("id", draft.id).eq("status", prev).select("id"));
   if (!claimed.length) return { posted: false, reason: "Already being posted" };
 
-  const text = draftText(draft);
+  const text = core.noDashes(draftText(draft)); // dashes read as AI-written, even in text you edited
   const decided = prev === "pending" ? "auto" : (draft.decided_by ?? "you");
   if (!text) {
     await db.from("tbb_drafts").update({ status: "failed", error: "Empty text", decided_by: decided }).eq("id", draft.id);

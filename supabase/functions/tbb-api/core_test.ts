@@ -127,3 +127,20 @@ Deno.test("accountFromOwnPost", () => {
   assertEquals(core.accountFromOwnPost("@bob", "Alice"), { set: null, mismatch: true });
   assertEquals(core.accountFromOwnPost("", null), { set: null, mismatch: false });
 });
+
+Deno.test("noDashes turns dash punctuation into commas and keeps hyphenated words", () => {
+  assertEquals(core.noDashes("It\u2019s fast \u2014 really fast"), "It\u2019s fast, really fast");
+  assertEquals(core.noDashes("\u201ccan it generate?\u201d \u2014 it\u2019s \u201ccan it ship?\u201d"), "\u201ccan it generate?\u201d, it\u2019s \u201ccan it ship?\u201d");
+  assertEquals(core.noDashes("code-to-video wins - again"), "code-to-video wins, again");
+  assertEquals(core.noDashes("2020\u20132024 was wild"), "2020, 2024 was wild");
+  assertEquals(core.noDashes("Line one\n\u2014 line two"), "Line one\nline two");
+});
+
+Deno.test("parseOptions keeps an inner closing quote and removes dashes", () => {
+  const out = core.parseOptions(JSON.stringify({ options: [
+    { text: "The moat is no longer \u201ccan it generate?\u201d \u2014 it\u2019s \u201ccan it ship?\u201d", angle: "a" },
+    { text: "\u201cWrapped whole\u201d", angle: "b" },
+  ] }));
+  assertEquals(out[0].text, "The moat is no longer \u201ccan it generate?\u201d, it\u2019s \u201ccan it ship?\u201d");
+  assertEquals(out[1].text, "Wrapped whole");
+});
