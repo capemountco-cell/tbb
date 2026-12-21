@@ -19,6 +19,7 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Settings")
+            .keyboardDismissable()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button {

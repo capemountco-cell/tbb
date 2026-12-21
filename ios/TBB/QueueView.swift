@@ -23,6 +23,7 @@ struct QueueView: View {
             .background(Theme.bg.ignoresSafeArea())
             .refreshable { await model.refresh() }
             .navigationTitle("Queue")
+            .keyboardDismissable()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -339,6 +340,7 @@ struct ComposeView: View {
             }
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("New post")
+            .keyboardDismissable()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

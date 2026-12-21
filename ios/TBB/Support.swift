@@ -1,4 +1,6 @@
 import Foundation
+import SwiftUI
+import UIKit
 import Security
 
 /// X's weighted length: most Latin text counts 1 per character, CJK and emoji 2, any URL 23.
@@ -120,4 +122,27 @@ enum StateCache {
     }
 
     static func clear() { try? FileManager.default.removeItem(at: url) }
+}
+
+// MARK: - Keyboard
+
+extension View {
+    /// A "Done" button above the keyboard, and dragging the content down dismisses it.
+    /// Multi-line fields use Return for new lines, so they need this to close the keyboard.
+    func keyboardDismissable() -> some View {
+        self
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { hideKeyboard() }
+                        .bold()
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+    }
+}
+
+@MainActor func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
