@@ -7,3 +7,4 @@ ios/Payload/
 ios/*.ipa
 ios/test.log
 dist/
+ipa/
