@@ -57,7 +57,7 @@ struct QueueView: View {
     @ViewBuilder private var header: some View {
         if let s = model.state {
             VStack(alignment: .leading, spacing: 8) {
-                Eyebrow(text: "\(queue.count) waiting · \(s.status.postsToday) of \(s.settings.maxPostsPerDay) posted today" + (s.settings.paused ? " · paused" : ""))
+                Eyebrow(text: "\(queue.count) waiting · " + (BotSettings.isUnlimited(s.settings.maxPostsPerDay) ? "\(s.status.postsToday) posted today" : "\(s.status.postsToday) of \(s.settings.maxPostsPerDay) posted today") + (s.settings.paused ? " · paused" : ""))
             }
             .padding(.top, 6)
         } else {

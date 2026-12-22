@@ -3,6 +3,9 @@ import Foundation
 // Mirrors what the tbb-api edge function returns (snake_case keys, decoded with convertFromSnakeCase).
 
 struct BotSettings: Codable, Equatable {
+    /// Stored for "no daily limit": the server allows up to 1000 posts a day.
+    static let unlimitedPosts = 1000
+    static func isUnlimited(_ n: Int) -> Bool { n >= unlimitedPosts }
     var account: String
     var watchQueries: [String]
     var watchAccounts: [String]

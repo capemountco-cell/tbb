@@ -72,8 +72,12 @@ struct SettingsView: View {
                 .disabled(!s.wrappedValue.autoPost)
                 .opacity(s.wrappedValue.autoPost ? 1 : 0.4)
             RowDivider()
-            StepperRow(title: "Up to \(s.wrappedValue.maxPostsPerDay) posts a day", subtitle: nil,
-                       value: s.maxPostsPerDay, range: 1...100)
+            // One step past 100 is "no daily limit" (stored as 1000, the server's ceiling).
+            StepperRow(title: BotSettings.isUnlimited(s.wrappedValue.maxPostsPerDay) ? "No daily limit" : "Up to \(s.wrappedValue.maxPostsPerDay) posts a day",
+                       subtitle: BotSettings.isUnlimited(s.wrappedValue.maxPostsPerDay) ? "posts as fast as drafts come in" : nil,
+                       value: Binding(get: { BotSettings.isUnlimited(s.wrappedValue.maxPostsPerDay) ? 101 : s.wrappedValue.maxPostsPerDay },
+                                      set: { s.wrappedValue.maxPostsPerDay = $0 > 100 ? BotSettings.unlimitedPosts : $0 }),
+                       range: 1...101)
             RowDivider()
             StepperRow(title: "At least \(s.wrappedValue.minGapMinutes) min apart", subtitle: "spacing helps avoid X limits",
                        value: s.minGapMinutes, range: 5...240, step: 5)
