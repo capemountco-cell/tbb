@@ -283,6 +283,12 @@ struct AccountStats: Codable, Equatable {
     var goalFollowers: Int
     var days: [DayStat]
 
+    // The decoder converts snake_case, which turns "views_30d" into "views30D".
+    enum CodingKeys: String, CodingKey {
+        case views30d = "views30D", viewsToday, posts30d = "posts30D", engagements30d = "engagements30D"
+        case followers, followers7dAgo = "followers7DAgo", goalViews, goalFollowers, days
+    }
+
     var viewsProgress: Double { goalViews > 0 ? min(Double(views30d) / Double(goalViews), 1) : 0 }
     var followersProgress: Double { goalFollowers > 0 ? min(Double(followers ?? 0) / Double(goalFollowers), 1) : 0 }
     var followersGained: Int? {
