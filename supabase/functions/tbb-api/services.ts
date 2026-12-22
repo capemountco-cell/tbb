@@ -1,6 +1,6 @@
 // Outbound calls: GetXAPI (X data + posting) and OpenAI (drafting). Keys come from
 // Supabase Edge Function secrets and never leave the server.
-import { DRAFT_SCHEMA, type DraftOption, parseOptions, pickModel } from "./core.ts";
+import { DRAFT_SCHEMA, type DraftOption, parseOptions, parseTopic, pickModel } from "./core.ts";
 
 // deno-lint-ignore no-explicit-any
 type Json = any;
@@ -113,9 +113,10 @@ export class GetXAPI {
     return d?.tweet ?? (Array.isArray(d?.tweets) ? d.tweets[0] : d) ?? null;
   }
 
-  async createTweet(p: { authToken: string; text: string; quoteUrl?: string | null; ct0?: string; proxy?: string }) {
+  async createTweet(p: { authToken: string; text: string; quoteUrl?: string | null; replyTo?: string | null; ct0?: string; proxy?: string }) {
     const body: Json = { auth_token: p.authToken, text: p.text };
-    if (p.quoteUrl) body.quote_tweet_url = p.quoteUrl;
+    if (p.replyTo) body.reply_to_tweet_id = p.replyTo;
+    else if (p.quoteUrl) body.quote_tweet_url = p.quoteUrl;
     if (p.ct0) body.ct0 = p.ct0;
     if (p.proxy) body.proxy = p.proxy;
     return this.unwrap(await this.req("POST", "/twitter/tweet/create", undefined, body));
@@ -134,7 +135,7 @@ export class OpenAIDrafter {
   }
 
   /** Returns options and the model actually used (it may fall back if the configured one is gone). */
-  async draft(model: string, system: string, user: string): Promise<{ options: DraftOption[]; model: string }> {
+  async draft(model: string, system: string, user: string): Promise<{ options: DraftOption[]; model: string; topic: string | null }> {
     if (!this.key) throw new HttpError(0, "TWITTER_OPENAI_API_KEY is not set", "openai");
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -154,7 +155,10 @@ export class OpenAIDrafter {
         data = JSON.parse(text);
       } catch { /* not JSON */ }
       this.log("openai", "/v1/chat/completions", res.status, data?.usage?.total_tokens);
-      if (res.ok) return { options: parseOptions(data?.choices?.[0]?.message?.content), model };
+      if (res.ok) {
+        const content = data?.choices?.[0]?.message?.content;
+        return { options: parseOptions(content), model, topic: parseTopic(content) };
+      }
       const code = data?.error?.code;
       if (attempt === 0 && (res.status === 404 || code === "model_not_found")) {
         const fallback = pickModel(await this.listModels());

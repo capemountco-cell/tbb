@@ -91,6 +91,46 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(r.candidates.first?.perHour, 120.5)
     }
 
+    func testCampaignsAndTopics() throws {
+        let state = try JSONDecoder.api.decode(AppState.self, from: Data(Fixtures.state.utf8))
+        let c = try XCTUnwrap(state.campaigns?.first)
+        XCTAssertEqual(c.keyword, "Flipagram")
+        XCTAssertEqual(c.mode, .quote)
+        XCTAssertEqual(c.perDay, 5)
+        XCTAssertEqual(c.postedToday, 3)
+        XCTAssertEqual(c.shortURL, "flipagram.com/download")
+        XCTAssertEqual(c.lastMatch?.status, "pending")
+        let r = try JSONDecoder.api.decode(Report.self, from: Data(Fixtures.report.utf8))
+        XCTAssertEqual(r.topics?.first?.topic, "Film & TV")
+        XCTAssertEqual(r.topics?.first?.avgLikes, 41)
+    }
+
+    func testStateWithoutCampaignsStillDecodes() throws {
+        var obj = try JSONSerialization.jsonObject(with: Data(Fixtures.state.utf8)) as! [String: Any]
+        obj.removeValue(forKey: "campaigns")
+        let data = try JSONSerialization.data(withJSONObject: obj)
+        XCTAssertNil(try JSONDecoder.api.decode(AppState.self, from: data).campaigns)
+    }
+
+    func testCampaignInputValidation() {
+        var c = CampaignInput()
+        XCTAssertFalse(c.isValid)
+        c.keyword = "  Flipagram "
+        c.url = "flipagram.com"
+        XCTAssertTrue(c.isValid)
+        XCTAssertEqual(c.trimmedKeyword, "Flipagram")
+        XCTAssertEqual(c.normalizedURL, "https://flipagram.com")
+        c.url = "https://flipagram.com/x"
+        XCTAssertEqual(c.normalizedURL, "https://flipagram.com/x")
+        c.url = "not a link"
+        XCTAssertNil(c.normalizedURL)
+        c.url = "flipagram"
+        XCTAssertNil(c.normalizedURL)
+        c.keyword = "   "
+        c.url = "flipagram.com"
+        XCTAssertFalse(c.isValid)
+    }
+
     func testCacheRoundTrip() throws {
         let state = try JSONDecoder.api.decode(AppState.self, from: Data(Fixtures.state.utf8))
         let data = try JSONEncoder.api.encode(state)
@@ -234,6 +274,43 @@ final class APIClientTests: XCTestCase {
         XCTAssertNil(model.banner, "no connection shows in the status line, not as a message")
     }
 
+    func testCampaignRequests() async throws {
+        MockURLProtocol.handler = { _ in (200, Data(Fixtures.state.utf8)) }
+        let c = APIClient(baseURL: base, token: "t", session: session)
+        var input = CampaignInput()
+        input.keyword = "Flipagram"; input.url = "https://flipagram.com"; input.mode = .reply; input.perDay = 3
+        let s = try await c.createCampaign(input)
+        XCTAssertEqual(s.campaigns?.count, 1)
+        XCTAssertEqual(MockURLProtocol.lastRequest?.httpMethod, "POST")
+        XCTAssertEqual(MockURLProtocol.lastRequest?.url?.path, "/functions/v1/tbb-api/campaigns")
+        var body = try JSONSerialization.jsonObject(with: MockURLProtocol.lastBody ?? Data()) as? [String: Any]
+        XCTAssertEqual(body?["per_day"] as? Int, 3)
+        XCTAssertEqual(body?["mode"] as? String, "reply")
+        XCTAssertEqual(body?["keyword"] as? String, "Flipagram")
+
+        _ = try await c.setCampaign(id: "abc", enabled: false)
+        XCTAssertEqual(MockURLProtocol.lastRequest?.httpMethod, "PUT")
+        XCTAssertEqual(MockURLProtocol.lastRequest?.url?.path, "/functions/v1/tbb-api/campaigns/abc")
+        body = try JSONSerialization.jsonObject(with: MockURLProtocol.lastBody ?? Data()) as? [String: Any]
+        XCTAssertEqual(body?["enabled"] as? Bool, false)
+
+        _ = try await c.deleteCampaign(id: "abc")
+        XCTAssertEqual(MockURLProtocol.lastRequest?.httpMethod, "DELETE")
+    }
+
+    @MainActor
+    func testQuietPollDoesNotFlickerUpdating() async {
+        let model = AppModel(session: session, loadStored: false, token: "t")
+        MockURLProtocol.handler = { req in
+            (200, Data((req.url!.path.hasSuffix("/report") ? Fixtures.report : Fixtures.state).utf8))
+        }
+        await model.refresh()
+        guard case .live(let first) = model.connection else { return XCTFail("expected live") }
+        await model.refreshQuietly()
+        guard case .live(let second) = model.connection else { return XCTFail("expected live") }
+        XCTAssertGreaterThanOrEqual(second, first)
+    }
+
     func testPairing() async throws {
         MockURLProtocol.handler = { _ in (200, Data(#"{"ok":true}"#.utf8)) }
         try await APIClient.pair(baseURL: base, token: String(repeating: "a", count: 64), session: session)
@@ -278,7 +355,10 @@ enum Fixtures {
         "source_tweet_id":"2","source_url":"https://x.com/a/status/2","source_author":"a","source_text":"Earlier",
         "source_metrics":{},"options":[{"text":"Done","angle":""}],"chosen_index":0,"final_text":"Done","status":"dry_run",
         "auto_post_at":null,"decided_by":"auto","posting_at":"2026-12-21T18:30:00+00:00","posted_at":"2026-12-21T18:30:01+00:00",
-        "posted_tweet_id":"42","error":null,"performance":{"id":"42","likes":12,"retweets":1,"replies":0,"quotes":0,"views":800}}]
+        "posted_tweet_id":"42","error":null,"performance":{"id":"42","likes":12,"retweets":1,"replies":0,"quotes":0,"views":800}}],
+      "campaigns": [{"id":"6f1c2d3e-0000-4000-8000-0000000000c1","created_at":"2026-12-22T10:00:00+00:00","keyword":"Flipagram",
+        "url":"https://flipagram.com/download","mode":"quote","per_day":5,"pitch":"","enabled":true,"last_run_at":null,
+        "posted_today":3,"waiting":1,"last_match":{"author":"fan","text":"what happened to Flipagram?","at":"2026-12-22T11:00:00.000Z","status":"pending"}}]
     }
     """
 
@@ -291,6 +371,6 @@ enum Fixtures {
      "winners_total":1,"pairs_total":2,
      "patterns":[{"feature":"Asks a question","values":[{"value":"Yes","count":6,"median":9.1},{"value":"No","count":5,"median":3.2}]}],
      "candidates":[{"id":"1","url":null,"author":"big","text":"orig","created_at":"2026-12-21T17:00:00.000Z","likes":300,"retweets":1,"replies":2,"quotes":5,"views":1000,"score":1,"per_hour":120.5,"age_hours":2,"kind":"post"}],
-     "own":[]}
+     "own":[],"topics":[{"topic":"Film & TV","posts":4,"avg_likes":41,"avg_engagement":50.5}]}
     """
 }

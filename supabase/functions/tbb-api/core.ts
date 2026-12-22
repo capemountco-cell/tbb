@@ -204,6 +204,7 @@ export interface Report {
   patterns: Pattern[];
   candidates: TweetLite[];
   own: TweetLite[];
+  topics?: TopicStat[];
 }
 
 export const CANDIDATE_MAX_AGE_HOURS = 12;
@@ -302,6 +303,7 @@ export function draftPrompt(source: TweetRow, report: Report | null, voice: stri
   lines.push("- Never invent facts, numbers, quotes or events. No insults, harassment, slurs, or claims about private individuals.");
   lines.push("- If the post is about a death, tragedy, violence, a disaster, or anything where a quote tweet would look exploitative, return an empty options list.");
   lines.push(`- Return ${options} options with different angles, best first.`);
+  lines.push(`- Also set topic: the one category the quoted post belongs to.`);
   if (voice.trim()) {
     lines.push("");
     lines.push("The account's voice and style notes:");
@@ -340,14 +342,20 @@ export function draftPrompt(source: TweetRow, report: Report | null, voice: stri
   return { system, user };
 }
 
+export const TOPICS = [
+  "Film & TV", "Music", "Sports", "Gaming", "Tech & AI", "Business & Money", "Politics & News",
+  "Celebrity", "Memes & Humor", "Lifestyle", "Science", "Other",
+] as const;
+
 export const DRAFT_SCHEMA = {
   name: "quote_tweet_options",
   strict: true,
   schema: {
     type: "object",
     additionalProperties: false,
-    required: ["options"],
+    required: ["topic", "options"],
     properties: {
+      topic: { type: "string", enum: [...TOPICS] },
       options: {
         type: "array",
         items: {
@@ -453,4 +461,98 @@ export function accountFromOwnPost(saved: string, author: string | null | undefi
   const s = (saved ?? "").trim().replace(/^@/, "");
   if (!s) return { set: a, mismatch: false };
   return { set: null, mismatch: s.toLowerCase() !== a.toLowerCase() };
+}
+
+/** Read the topic the model picked; anything unknown becomes "Other". */
+export function parseTopic(content: string | null | undefined): string | null {
+  if (!content) return null;
+  try {
+    const t = JSON.parse(content)?.topic;
+    if (typeof t !== "string") return null;
+    return (TOPICS as readonly string[]).includes(t) ? t : "Other";
+  } catch {
+    return null;
+  }
+}
+
+// ---- topics: which subjects do best for this account ------------------------
+export interface TopicStat { topic: string; posts: number; avg_likes: number; avg_engagement: number }
+
+/** Own posts grouped by the topic of what they quoted, best average likes first. */
+export function topicStats(rows: { topic: string | null; likes: number | null; retweets: number | null; replies: number | null; quotes: number | null }[]): TopicStat[] {
+  const by = new Map<string, { n: number; likes: number; eng: number }>();
+  for (const r of rows) {
+    const k = r.topic || "Other";
+    const b = by.get(k) ?? { n: 0, likes: 0, eng: 0 };
+    b.n++;
+    b.likes += r.likes ?? 0;
+    b.eng += weightedEngagement({ likes: r.likes, retweets: r.retweets, replies: r.replies, quotes: r.quotes, bookmarks: 0 });
+    by.set(k, b);
+  }
+  return [...by].map(([topic, b]) => ({ topic, posts: b.n, avg_likes: round(b.likes / b.n, 1), avg_engagement: round(b.eng / b.n, 1) }))
+    .sort((a, b) => b.avg_likes - a.avg_likes || b.posts - a.posts);
+}
+
+// ---- keyword campaigns ------------------------------------------------------
+export interface Campaign { id: string; keyword: string; url: string; mode: "quote" | "reply"; per_day: number; pitch: string; enabled: boolean; last_run_at: string | null }
+
+export const CAMPAIGN_GAP_MINUTES = 60;
+
+/** Search for fresh posts that mention the keyword, leaving out our own and plain reposts. */
+export function campaignQuery(keyword: string, account: string): string {
+  const k = keyword.trim().replace(/"/g, "");
+  const q = /\s/.test(k) ? `"${k}"` : k;
+  return `${q} lang:en -filter:retweets${account ? ` -from:${account}` : ""}`;
+}
+
+/** Whether a campaign may draft again: under its daily count and an hour since its last draft. */
+export function campaignDue(c: Pick<Campaign, "enabled" | "per_day" | "last_run_at">, draftedLast24h: number, now: Date): boolean {
+  if (!c.enabled || draftedLast24h >= c.per_day) return false;
+  if (!c.last_run_at) return true;
+  return now.getTime() - Date.parse(c.last_run_at) >= CAMPAIGN_GAP_MINUTES * 60_000 - 60_000;
+}
+
+/** The freshest, most-liked post that really mentions the keyword and that nobody has drafted for. */
+export function pickCampaignTarget(rows: TweetRow[], keyword: string, account: string, drafted: Set<string>, now: Date): TweetRow | null {
+  const k = keyword.trim().toLowerCase();
+  return rows
+    .filter((r) => (r.text ?? "").toLowerCase().includes(k) && !isOwn(r, account) && !drafted.has(r.id))
+    .filter((r) => (hoursOld(r, now) ?? 99) <= 24)
+    .sort((a, b) => weightedEngagement(b) - weightedEngagement(a))[0] ?? null;
+}
+
+/** Make sure a campaign post carries the link exactly once. */
+export function ensureLink(text: string, url: string): string {
+  const t = text.trim();
+  if (!url || t.includes(url)) return t;
+  const bare = url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  if (bare && t.includes(bare)) return t;
+  return `${t} ${url}`;
+}
+
+export function campaignPrompt(source: TweetRow, c: Pick<Campaign, "keyword" | "url" | "mode" | "pitch">, voice: string, account: string, options = 3) {
+  const reply = c.mode === "reply";
+  const lines: string[] = [];
+  lines.push(`You write ${reply ? "replies" : "quote tweets"} for the X account @${account || "me"}, joining conversations about "${c.keyword}".`);
+  lines.push(`The account wants to point people to ${c.url}${c.pitch.trim() ? ` (${c.pitch.trim()})` : ""}.`);
+  lines.push("");
+  lines.push("Rules:");
+  lines.push(`- Each option must respond to what the post actually says first, then mention the link naturally. End with the link exactly as given: ${c.url}`);
+  lines.push("- At most 230 characters before the link. No hashtags. Do not @mention anyone.");
+  lines.push("- Sound like a real person who uses it, not an ad. No hype words, no \"check out\", no all caps.");
+  lines.push("- Never use dashes as punctuation (no em dash, en dash or spaced hyphen). Use a comma or a full stop instead.");
+  lines.push("- Never invent facts, numbers, quotes or features you are not sure of.");
+  lines.push(`- If the post is not really about ${c.keyword}, is sad, angry, about a death, tragedy or anything where a link would look tone deaf, return an empty options list.`);
+  lines.push(`- Return ${options} options with different angles, best first, and set topic: the one category the post belongs to.`);
+  if (voice.trim()) {
+    lines.push("");
+    lines.push("The account's voice and style notes:");
+    lines.push(voice.trim());
+  }
+  const user = [
+    `Post by @${source.author} (${source.author_followers ?? "?"} followers), ${source.likes ?? 0} likes:`,
+    "",
+    source.text ?? "",
+  ].join("\n");
+  return { system: lines.join("\n"), user };
 }

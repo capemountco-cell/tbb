@@ -144,3 +144,40 @@ Deno.test("parseOptions keeps an inner closing quote and removes dashes", () => 
   assertEquals(out[0].text, "The moat is no longer \u201ccan it generate?\u201d, it\u2019s \u201ccan it ship?\u201d");
   assertEquals(out[1].text, "Wrapped whole");
 });
+
+Deno.test("campaign helpers", () => {
+  assertEquals(core.campaignQuery("Flipagram", "me"), "Flipagram lang:en -filter:retweets -from:me");
+  assertEquals(core.campaignQuery("slideshow app", ""), "\"slideshow app\" lang:en -filter:retweets");
+  const now = new Date("2026-12-22T12:00:00Z");
+  assertEquals(core.campaignDue({ enabled: true, per_day: 5, last_run_at: null }, 0, now), true);
+  assertEquals(core.campaignDue({ enabled: false, per_day: 5, last_run_at: null }, 0, now), false);
+  assertEquals(core.campaignDue({ enabled: true, per_day: 5, last_run_at: null }, 5, now), false);
+  assertEquals(core.campaignDue({ enabled: true, per_day: 5, last_run_at: "2026-12-22T11:30:00Z" }, 1, now), false);
+  assertEquals(core.campaignDue({ enabled: true, per_day: 5, last_run_at: "2026-12-22T10:59:00Z" }, 1, now), true);
+  assertEquals(core.ensureLink("Love this", "https://flipagram.com"), "Love this https://flipagram.com");
+  assertEquals(core.ensureLink("Try flipagram.com today", "https://flipagram.com"), "Try flipagram.com today");
+  assertEquals(core.ensureLink("At https://flipagram.com now", "https://flipagram.com"), "At https://flipagram.com now");
+});
+
+Deno.test("pickCampaignTarget wants a real mention, not ours, not drafted, freshest best", () => {
+  const now = new Date("2026-12-22T12:00:00Z");
+  const mk = (id: string, text: string, likes: number, author = "a", hours = 1) => ({
+    ...core.normalizeTweet({ id, text, likeCount: likes, author: { userName: author }, createdAt: new Date(now.getTime() - hours * 3_600_000).toISOString() }, "campaign:x")!,
+  });
+  const rows = [mk("1", "flipagram was the best", 5), mk("2", "Flipagram forever", 50), mk("3", "unrelated", 500), mk("4", "flipagram", 900, "me"), mk("5", "flipagram old", 999, "b", 30), mk("6", "FLIPAGRAM yes", 70)];
+  assertEquals(core.pickCampaignTarget(rows, "Flipagram", "me", new Set(["6"]), now)?.id, "2");
+});
+
+Deno.test("topicStats ranks by average likes; parseTopic maps unknown to Other", () => {
+  const t = core.topicStats([
+    { topic: "Sports", likes: 10, retweets: 0, replies: 0, quotes: 0 },
+    { topic: "Sports", likes: 30, retweets: 0, replies: 0, quotes: 0 },
+    { topic: "Film & TV", likes: 50, retweets: 1, replies: 0, quotes: 0 },
+    { topic: null, likes: 1, retweets: 0, replies: 0, quotes: 0 },
+  ]);
+  assertEquals(t.map((x) => x.topic), ["Film & TV", "Sports", "Other"]);
+  assertEquals(t[1], { topic: "Sports", posts: 2, avg_likes: 20, avg_engagement: 20 });
+  assertEquals(core.parseTopic(JSON.stringify({ topic: "Sports", options: [] })), "Sports");
+  assertEquals(core.parseTopic(JSON.stringify({ topic: "Knitting", options: [] })), "Other");
+  assertEquals(core.parseTopic("nope"), null);
+});

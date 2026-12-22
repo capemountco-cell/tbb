@@ -7,7 +7,7 @@ struct BotSettings: Codable, Equatable {
     var watchQueries: [String]
     var watchAccounts: [String]
     var paused: Bool
-    var dryRun: Bool
+    var dryRun: Bool?
     var autoPost: Bool
     var approvalWindowMinutes: Int
     var maxPostsPerDay: Int
@@ -103,6 +103,8 @@ struct Draft: Codable, Identifiable, Equatable {
     var postedTweetId: String?
     var error: String?
     var performance: Performance?
+    var campaignId: String?
+    var topic: String?
 
     /// The text that will be posted: your edit if you saved one, else the chosen option.
     var effectiveText: String {
@@ -117,6 +119,7 @@ struct Draft: Codable, Identifiable, Equatable {
     }
 
     var isManual: Bool { kind == "manual" }
+    var isReply: Bool { kind == "reply" }
 }
 
 struct AppState: Codable, Equatable {
@@ -124,6 +127,74 @@ struct AppState: Codable, Equatable {
     var status: BotStatus
     var queue: [Draft]
     var history: [Draft]
+    var campaigns: [Campaign]?
+}
+
+// MARK: - Campaigns
+
+enum CampaignMode: String, Codable, CaseIterable, Identifiable {
+    case quote, reply
+    var id: String { rawValue }
+    var title: String { self == .quote ? "Quote tweet" : "Reply" }
+}
+
+struct CampaignMatch: Codable, Equatable {
+    var author: String?
+    var text: String?
+    var at: Date?
+    var status: String?
+}
+
+/// Find posts that mention a keyword and join in with a post about a link.
+struct Campaign: Codable, Identifiable, Equatable {
+    var id: String
+    var createdAt: Date?
+    var keyword: String
+    var url: String
+    var mode: CampaignMode
+    var perDay: Int
+    var pitch: String
+    var enabled: Bool
+    var lastRunAt: Date?
+    var postedToday: Int?
+    var waiting: Int?
+    var lastMatch: CampaignMatch?
+
+    /// "flipagram.com/download"
+    var shortURL: String {
+        var u = url.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+        if u.hasPrefix("www.") { u.removeFirst(4) }
+        if u.hasSuffix("/") { u.removeLast() }
+        return u
+    }
+}
+
+/// What the app sends to create or change a campaign.
+struct CampaignInput: Codable, Equatable {
+    var keyword: String = ""
+    var url: String = ""
+    var mode: CampaignMode = .quote
+    var perDay: Int = 5
+    var pitch: String = ""
+    var enabled: Bool = true
+
+    init() {}
+    init(_ c: Campaign) {
+        keyword = c.keyword; url = c.url; mode = c.mode; perDay = c.perDay; pitch = c.pitch; enabled = c.enabled
+    }
+
+    var trimmedKeyword: String { keyword.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Adds https:// when it is left off; nil unless it looks like a real web address.
+    var normalizedURL: String? {
+        var u = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.isEmpty || u.contains(" ") { return nil }
+        if !u.lowercased().hasPrefix("http://") && !u.lowercased().hasPrefix("https://") { u = "https://" + u }
+        guard let parsed = URL(string: u), let host = parsed.host, host.contains("."), !host.hasPrefix("."), !host.hasSuffix(".") else { return nil }
+        return u
+    }
+
+    var isValid: Bool { !trimmedKeyword.isEmpty && normalizedURL != nil }
 }
 
 // MARK: - Report
@@ -193,6 +264,16 @@ struct Report: Codable, Equatable {
     var patterns: [Pattern]
     var candidates: [TweetLite]
     var own: [TweetLite]
+    var topics: [TopicStat]?
+}
+
+/// How the account's own posts do, grouped by the topic of what they quoted.
+struct TopicStat: Codable, Equatable, Identifiable {
+    var topic: String
+    var posts: Int
+    var avgLikes: Double
+    var avgEngagement: Double
+    var id: String { topic }
 }
 
 // MARK: - Loose JSON (run summaries)
@@ -246,6 +327,10 @@ extension RunLog {
             let errs = summary["errors"]?.array?.compactMap(\.string) ?? []
             if n == 0, let e = errs.first { return e }
             return "Drafted \(n) quote tweet\(n == 1 ? "" : "s")"
+        case "campaign":
+            let n = Int(summary["drafted"]?.number ?? 0)
+            if n == 0, let e = summary["errors"]?.array?.compactMap(\.string).first { return e }
+            return "Campaigns found \(n) post\(n == 1 ? "" : "s") to join"
         case "post":
             return (summary["dry_run"] ?? summary["dryRun"]) == .bool(true) ? "Dry run post" : "Posted to X"
         case "account":

@@ -3,50 +3,58 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @State private var draft: BotSettings?
+    /// The server's settings when the form was last loaded; edits are compared against it.
+    @State private var baseline: BotSettings?
     @State private var saving = false
     @State private var confirmUnpair = false
+    @State private var newQuery = ""
+    @State private var newAccount = ""
+
+    private var dirty: Bool { draft != nil && draft != baseline }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let binding = Binding($draft) {
-                    sections(binding)
-                } else {
-                    Text("Loading…").foregroundStyle(Theme.muted)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("Settings")
-            .statusLine()
-            .keyboardDismissable()
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+        Screen(trailing: { EmptyView() }, bottom: {
+            if dirty {
+                BottomBar {
+                    Button("Undo") { draft = baseline }
+                        .buttonStyle(SecondaryButtonStyle())
                     Button {
                         guard let d = draft else { return }
                         saving = true
+                        hideKeyboard()
                         Task {
-                            _ = await model.saveSettings(d)
+                            if await model.saveSettings(d) { adopt(model.state?.settings) }
                             saving = false
                         }
                     } label: {
-                        if saving { ProgressView() } else { Text("Save").bold() }
+                        if saving { ProgressView().tint(.black) } else { Text("Save changes") }
                     }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .disabled(saving || draft == nil || draft == model.state?.settings)
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(saving)
                 }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .onAppear { if draft == nil { adopt(model.state?.settings) } }
-            .onChange(of: model.state?.settings) { _, new in
-                // Adopt server values unless there are unsaved edits.
-                if draft == nil || draft == baseline || draft == new { adopt(new) }
+        }) {
+            VStack(alignment: .leading, spacing: 8) {
+                Eyebrow(text: account.isEmpty ? "Account fills in after the first post" : "Posting as @\(account)")
+                Headline(lead: "Settings")
             }
-            .refreshable { await model.refresh(); adopt(model.state?.settings) }
+            .padding(.top, 6)
+            if let binding = Binding($draft) {
+                sections(binding)
+            } else {
+                Text("Loading…").foregroundStyle(Theme.muted)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: dirty)
+        .onAppear { if draft == nil { adopt(model.state?.settings) } }
+        .onChange(of: model.state?.settings) { _, new in
+            // Adopt server values unless there are unsaved edits.
+            if draft == nil || draft == baseline || draft == new { adopt(new) }
         }
     }
 
-    /// The server's settings when the form was last loaded; edits are compared against it.
-    @State private var baseline: BotSettings?
+    private var account: String { model.state?.settings.account ?? "" }
 
     private func adopt(_ s: BotSettings?) {
         draft = s
@@ -54,113 +62,214 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private func sections(_ s: Binding<BotSettings>) -> some View {
-        Section {
-            HStack {
-                Text("@").foregroundStyle(Theme.muted)
-                TextField("filled in after the first real post", text: s.account)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            }
-            .frame(minHeight: 44)
-        } header: { Text("X account to post as") } footer: {
-            Text("Leave it empty and the bot fills it in from its first real post. If it doesn't match the account the auth_token secret posts as, you'll see a warning under Activity.")
-        }
-
-        Section {
-            Toggle("Pause the bot", isOn: s.paused).frame(minHeight: 44)
-            Toggle("Auto-post if I don't respond", isOn: s.autoPost).frame(minHeight: 44)
-            Stepper("Wait \(s.wrappedValue.approvalWindowMinutes) min for me", value: s.approvalWindowMinutes, in: 0...720, step: 5)
-                .frame(minHeight: 44)
+        SectionLabel(text: "Posting")
+        VStack(spacing: 0) {
+            ToggleRow(title: "Pause the bot", subtitle: s.wrappedValue.paused ? "Nothing goes out until you turn this off" : nil, isOn: s.paused)
+            RowDivider()
+            ToggleRow(title: "Auto-post if I don't act", isOn: s.autoPost)
+            RowDivider()
+            StepperRow(title: "Wait \(s.wrappedValue.approvalWindowMinutes) min for me", subtitle: "then the top option goes out",
+                       value: s.approvalWindowMinutes, range: 0...720, step: 5)
                 .disabled(!s.wrappedValue.autoPost)
-        } header: { Text("Posting") } footer: {
-            Text("Each draft waits for you. If you don't post, edit or skip it in time, the best option is posted automatically.")
+                .opacity(s.wrappedValue.autoPost ? 1 : 0.4)
+            RowDivider()
+            StepperRow(title: "Up to \(s.wrappedValue.maxPostsPerDay) posts a day", subtitle: nil,
+                       value: s.maxPostsPerDay, range: 1...100)
+            RowDivider()
+            StepperRow(title: "At least \(s.wrappedValue.minGapMinutes) min apart", subtitle: "spacing helps avoid X limits",
+                       value: s.minGapMinutes, range: 5...240, step: 5)
         }
+        .glass(padding: 0)
 
-        Section {
-            Stepper("Up to \(s.wrappedValue.maxPostsPerDay) posts a day", value: s.maxPostsPerDay, in: 1...100).frame(minHeight: 44)
-            Stepper("At least \(s.wrappedValue.minGapMinutes) min apart", value: s.minGapMinutes, in: 5...240, step: 5).frame(minHeight: 44)
-            Stepper("\(s.wrappedValue.draftsPerCycle) new drafts per scan", value: s.draftsPerCycle, in: 0...10).frame(minHeight: 44)
-            Stepper("Scan every \(s.wrappedValue.collectIntervalMinutes) min", value: s.collectIntervalMinutes, in: 10...240, step: 5).frame(minHeight: 44)
-        } header: { Text("Volume") } footer: {
-            Text("More posts means more reach but a higher chance X limits the account. Spacing posts out helps.")
-        }
-
-        Section {
-            ListEditor(items: s.watchQueries, placeholder: "AI agents min_faves:200 lang:en")
-        } header: { Text("Topics to watch") } footer: {
-            Text("X search queries. Operators like min_faves:, lang:, from: work.")
-        }
-
-        Section {
-            ListEditor(items: s.watchAccounts, placeholder: "handle", prefix: "@")
-        } header: { Text("Accounts to learn from") }
-
-        Section {
-            TextField("e.g. Short, confident, a little funny. Tech and startups. Never preachy.", text: s.voice, axis: .vertical)
-                .lineLimit(3...8)
-                .frame(minHeight: 44)
-        } header: { Text("Your voice") } footer: {
-            Text("OpenAI follows this when it writes drafts, along with what's working in your niche.")
-        }
-
-        Section {
-            HStack {
-                Text("OpenAI model")
-                Spacer()
-                TextField("gpt-5-mini", text: s.openaiModel)
-                    .multilineTextAlignment(.trailing)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .foregroundStyle(Theme.muted)
+        SectionLabel(text: "What to watch")
+        VStack(alignment: .leading, spacing: 12) {
+            ChipList(items: s.watchQueries)
+            AddRow(placeholder: "Add a search, like min_faves:2000 lang:en", text: $newQuery) {
+                add(&s.wrappedValue.watchQueries, newQuery); newQuery = ""
             }
-            .frame(minHeight: 44)
-            Stepper("Dive into \(s.wrappedValue.quoteDives) hot posts' quotes", value: s.quoteDives, in: 0...10).frame(minHeight: 44)
-            Stepper("Budget: \(s.wrappedValue.dailyCallBudget) API calls/day", value: s.dailyCallBudget, in: 100...20000, step: 100).frame(minHeight: 44)
-        } header: { Text("Advanced") } footer: {
-            Text("If the model is retired the server switches to the newest available mini model by itself. GetXAPI charges about $0.001 per read.")
+            Text("X searches. min_faves:, lang:, from: and -filter:links all work.")
+                .font(.system(size: 13)).foregroundStyle(Theme.faint)
         }
+        .glass()
+
+        SectionLabel(text: "Accounts to learn from")
+        VStack(alignment: .leading, spacing: 12) {
+            ChipList(items: s.watchAccounts, prefix: "@")
+            AddRow(placeholder: "Add a handle", text: $newAccount) {
+                add(&s.wrappedValue.watchAccounts, newAccount.replacingOccurrences(of: "@", with: "")); newAccount = ""
+            }
+        }
+        .glass()
+
+        SectionLabel(text: "Your voice")
+        GlassField(placeholder: "e.g. Short, confident, a little funny. Never preachy.", text: s.voice, axis: .vertical)
+        Text("The writer follows this, along with what's working right now.")
+            .font(.system(size: 13)).foregroundStyle(Theme.faint).padding(.horizontal, 2)
+
+        SectionLabel(text: "Scanning")
+        VStack(spacing: 0) {
+            StepperRow(title: "Scan every \(s.wrappedValue.collectIntervalMinutes) min", subtitle: nil,
+                       value: s.collectIntervalMinutes, range: 10...240, step: 5)
+            RowDivider()
+            StepperRow(title: "\(s.wrappedValue.draftsPerCycle) new drafts per scan", subtitle: nil, value: s.draftsPerCycle, range: 0...10)
+            RowDivider()
+            StepperRow(title: "Look inside \(s.wrappedValue.quoteDives) hot posts", subtitle: "reads their quote tweets", value: s.quoteDives, range: 0...10)
+            RowDivider()
+            StepperRow(title: "\(s.wrappedValue.dailyCallBudget) API calls a day", subtitle: "about $0.001 each",
+                       value: s.dailyCallBudget, range: 100...20000, step: 100)
+        }
+        .glass(padding: 0)
 
         if let st = model.state?.status {
-            Section {
+            SectionLabel(text: "Server keys")
+            VStack(spacing: 0) {
                 KeyRow(name: "TWITTER_GETXAPI_KEY", ok: st.secrets.getxapi)
+                RowDivider()
                 KeyRow(name: "TWITTER_OPENAI_API_KEY", ok: st.secrets.openai)
+                RowDivider()
                 KeyRow(name: "TWITTER_AUTH_TOKEN", ok: st.secrets.xAuthToken)
-            } header: { Text("Server keys") } footer: {
-                Text("Keys live only in Supabase (fillsign → Edge Functions → Secrets), never on this phone.")
             }
+            .glass(padding: 0)
+            Text("Keys live only in Supabase, never on this phone.")
+                .font(.system(size: 13)).foregroundStyle(Theme.faint).padding(.horizontal, 2)
 
-            Section {
-                LabeledContent("API calls today", value: "\(st.callsToday) / \(model.state?.settings.dailyCallBudget ?? 0)")
-                    .frame(minHeight: 44)
+            SectionLabel(text: "Activity")
+            VStack(spacing: 0) {
+                InfoRow(title: "API calls today", value: "\(st.callsToday) of \(model.state?.settings.dailyCallBudget ?? 0)")
                 if let last = model.state?.settings.lastCollectAt {
-                    LabeledContent("Last scan", value: "\(Fmt.age(last)) ago").frame(minHeight: 44)
+                    RowDivider()
+                    InfoRow(title: "Last scan", value: "\(Fmt.age(last)) ago")
                 }
                 ForEach(st.runs.prefix(6)) { run in
-                    HStack(alignment: .top) {
-                        Image(systemName: run.isError ? "exclamationmark.circle" : "checkmark.circle")
-                            .foregroundStyle(run.isError ? Theme.red : Theme.green)
-                        Text(run.headline).font(.footnote).lineLimit(3)
+                    RowDivider()
+                    HStack(alignment: .top, spacing: 10) {
+                        Circle().fill(run.isError ? Theme.red : Theme.green).frame(width: 8, height: 8).padding(.top, 6)
+                        Text(run.headline).font(.system(size: 15)).foregroundStyle(Theme.text).lineLimit(3)
                         Spacer()
-                        Text(Fmt.age(run.ts)).font(.footnote).foregroundStyle(Theme.muted)
+                        Text(Fmt.age(run.ts)).font(.system(size: 14)).foregroundStyle(Theme.muted)
                     }
-                    .frame(minHeight: 44)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 48)
                 }
-            } header: { Text("Activity") }
+            }
+            .glass(padding: 0)
+            Button {
+                Task { await model.runNow() }
+            } label: {
+                if model.running { ProgressView().tint(.white) } else { Text("Scan X now") }
+            }
+            .buttonStyle(SecondaryButtonStyle(fill: true))
+            .disabled(model.running)
         }
 
-        Section {
-            LabeledContent("Server", value: model.baseURL.host ?? "")
-                .frame(minHeight: 44)
-            LabeledContent("App version", value: AppInfo.version)
-                .frame(minHeight: 44)
-            Button("Unpair this iPhone", role: .destructive) { confirmUnpair = true }
-                .frame(minHeight: 44)
-                .confirmationDialog("Unpair this iPhone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
-                    Button("Unpair", role: .destructive) { model.unpair() }
-                } message: {
-                    Text("The bot keeps running. To pair again, the 'app' row in tbb_auth must be deleted in Supabase first.")
-                }
+        SectionLabel(text: "This iPhone")
+        VStack(spacing: 0) {
+            InfoRow(title: "App version", value: AppInfo.version)
+            RowDivider()
+            InfoRow(title: "Server", value: model.baseURL.host ?? "")
+            RowDivider()
+            Button {
+                confirmUnpair = true
+            } label: {
+                Text("Unpair this iPhone")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.red)
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .confirmationDialog("Unpair this iPhone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
+                Button("Unpair", role: .destructive) { model.unpair() }
+            } message: {
+                Text("The bot keeps running. To pair again, the 'app' row in tbb_auth must be deleted in Supabase first.")
+            }
         }
+        .glass(padding: 0)
+    }
+
+    private func add(_ list: inout [String], _ raw: String) {
+        let v = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !v.isEmpty, !list.contains(v) else { return }
+        list.append(v)
+    }
+}
+
+/// Wrapping chips, each with a 44 pt remove button.
+struct ChipList: View {
+    @Binding var items: [String]
+    var prefix = ""
+
+    var body: some View {
+        if items.isEmpty {
+            Text("Nothing yet.").font(.system(size: 15)).foregroundStyle(Theme.muted)
+        } else {
+            FlowLayout(spacing: 8) {
+                ForEach(items, id: \.self) { item in
+                    HStack(spacing: 2) {
+                        Text(prefix + item).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                            .padding(.leading, 14)
+                        Button {
+                            items.removeAll { $0 == item }
+                        } label: {
+                            Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted)
+                                .frame(width: 36, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(item)")
+                    }
+                    .frame(minHeight: 44)
+                    .background(Theme.glass, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.stroke))
+                }
+            }
+        }
+    }
+}
+
+struct AddRow: View {
+    var placeholder: String
+    @Binding var text: String
+    var onAdd: () -> Void
+    private var empty: Bool { text.trimmingCharacters(in: .whitespaces).isEmpty }
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("", text: $text, prompt: Text(placeholder).foregroundColor(Theme.faint))
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.text)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .onSubmit { if !empty { onAdd() } }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .background(Theme.glass, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.hairline))
+            Button(action: onAdd) {
+                Image(systemName: "plus").font(.system(size: 17, weight: .bold)).foregroundStyle(.black)
+                    .frame(width: 48, height: 48)
+                    .background(Color.white.opacity(empty ? 0.35 : 1), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(empty)
+            .accessibilityLabel("Add")
+        }
+    }
+}
+
+struct InfoRow: View {
+    var title: String
+    var value: String
+    var body: some View {
+        HStack {
+            Text(title).font(.system(size: 16)).foregroundStyle(Theme.text)
+            Spacer()
+            Text(value).font(.system(size: 15)).foregroundStyle(Theme.muted).lineLimit(1)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
     }
 }
 
@@ -169,63 +278,63 @@ struct KeyRow: View {
     let ok: Bool
     var body: some View {
         HStack {
-            Text(name).font(.footnote.monospaced())
+            Text(name).font(.system(size: 13).monospaced()).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
             Spacer()
-            Label(ok ? "Set" : "Missing", systemImage: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(ok ? Theme.green : Theme.red)
+            HStack(spacing: 6) {
+                Circle().fill(ok ? Theme.green : Theme.red).frame(width: 8, height: 8)
+                Text(ok ? "Set" : "Missing")
+            }
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(ok ? Theme.green : Theme.red)
         }
-        .frame(minHeight: 44)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
     }
 }
 
-struct ListEditor: View {
-    @Binding var items: [String]
-    var placeholder: String
-    var prefix: String
-    @State private var newItem = ""
+/// Lays children out left to right, wrapping onto new lines.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
 
-    init(items: Binding<[String]>, placeholder: String, prefix: String = "") {
-        _items = items
-        self.placeholder = placeholder
-        self.prefix = prefix
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
+        let width = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? width, height: height)
     }
 
-    var body: some View {
-        ForEach(Array(items.enumerated()), id: \.offset) { i, item in
-            HStack {
-                Text(prefix + item).font(.callout)
-                Spacer()
-                Button {
-                    items.remove(at: i)
-                } label: {
-                    Image(systemName: "minus.circle.fill").foregroundStyle(Theme.red)
-                }
-                .buttonStyle(.plain)
-                .frame(minWidth: 44, minHeight: 44)
-                .accessibilityLabel("Remove \(item)")
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for i in row.indices {
+                let size = subviews[i].sizeThatFits(.init(width: bounds.width, height: nil))
+                let w = min(size.width, bounds.width)
+                subviews[i].place(at: CGPoint(x: x, y: y), proposal: .init(width: w, height: size.height))
+                x += w + spacing
             }
-        }
-        HStack {
-            TextField(placeholder, text: $newItem)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .onSubmit(add)
-            Button(action: add) { Image(systemName: "plus.circle.fill") }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.accent)
-                .frame(minWidth: 44, minHeight: 44)
-                .disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
-                .accessibilityLabel("Add")
+            y += row.height + spacing
         }
     }
 
-    private func add() {
-        var v = newItem.trimmingCharacters(in: .whitespacesAndNewlines)
-        if prefix == "@" { v = v.replacingOccurrences(of: "@", with: "") }
-        guard !v.isEmpty, !items.contains(v) else { return }
-        items.append(v)
-        newItem = ""
+    private struct Row { var indices: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+        for (i, v) in subviews.enumerated() {
+            let s = v.sizeThatFits(.init(width: width, height: nil))
+            let w = min(s.width, width)
+            if !current.indices.isEmpty && current.width + spacing + w > width {
+                rows.append(current)
+                current = Row()
+            }
+            current.width += (current.indices.isEmpty ? 0 : spacing) + w
+            current.height = max(current.height, s.height)
+            current.indices.append(i)
+        }
+        if !current.indices.isEmpty { rows.append(current) }
+        return rows
     }
 }
 

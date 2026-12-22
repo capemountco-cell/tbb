@@ -5,44 +5,58 @@ struct HistoryView: View {
     @State private var filter: Filter = .posted
 
     enum Filter: String, CaseIterable, Identifiable {
-        case posted = "Posted", all = "All"
+        case posted = "Posted", all = "Everything"
         var id: String { rawValue }
     }
 
     private var items: [Draft] {
         let h = model.state?.history ?? []
         switch filter {
-        case .posted: return h.filter { $0.status == .posted || $0.status == .dryRun }
+        case .posted: return h.filter { $0.status == .posted }
         case .all: return h
         }
     }
 
+    private var postedToday: Int { model.state?.status.postsToday ?? 0 }
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: 12) {
-                    Picker("Show", selection: $filter) {
-                        ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(minHeight: 44)
-                    if items.isEmpty {
-                        Text(filter == .posted ? "Nothing posted yet." : "No history yet.")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.muted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 30)
-                            .card()
-                    }
-                    ForEach(items) { HistoryRow(draft: $0) }
-                }
-                .padding(.horizontal)
-                .padding(.bottom, 24)
+        Screen(trailing: { EmptyView() }) {
+            VStack(alignment: .leading, spacing: 8) {
+                Eyebrow(text: "Posted · \(postedToday) in the last 24 hours")
+                Headline(lead: "What went out", tail: "and how it's doing.")
             }
-            .background(Theme.bg.ignoresSafeArea())
-            .refreshable { await model.refresh() }
-            .navigationTitle("Posted")
-            .statusLine()
+            .padding(.top, 6)
+            FilterPicker(filter: $filter)
+            if items.isEmpty {
+                Text(filter == .posted ? "Nothing posted yet." : "No history yet.")
+                    .font(.system(size: 16)).foregroundStyle(Theme.muted)
+                    .glass()
+            }
+            ForEach(items) { HistoryRow(draft: $0) }
+        }
+    }
+}
+
+struct FilterPicker: View {
+    @Binding var filter: HistoryView.Filter
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(HistoryView.Filter.allCases) { f in
+                Button {
+                    filter = f
+                } label: {
+                    Text(f.rawValue)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(filter == f ? Color.black : Theme.text)
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 44)
+                        .background(filter == f ? Color.white : Theme.glass, in: Capsule())
+                        .overlay(Capsule().strokeBorder(filter == f ? Color.clear : Theme.stroke))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(filter == f ? .isSelected : [])
+            }
+            Spacer()
         }
     }
 }
@@ -53,19 +67,16 @@ struct HistoryRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Pill(text: draft.status.label, color: draft.status.color)
-                if draft.decidedBy == "auto", draft.status == .posted || draft.status == .dryRun {
-                    Pill(text: "Auto", color: Theme.muted)
-                }
+                Chip(text: draft.status.label, color: draft.status.color)
+                if draft.decidedBy == "auto", draft.status == .posted { Chip(text: "Auto", color: Theme.muted) }
+                if draft.isReply { Chip(text: "Reply", color: Theme.muted) }
                 Spacer()
-                Text(Fmt.age(draft.postedAt ?? draft.createdAt)).font(.footnote).foregroundStyle(Theme.muted)
+                Text(Fmt.age(draft.postedAt ?? draft.createdAt)).font(.system(size: 14)).foregroundStyle(Theme.muted)
             }
-            Text(draft.effectiveText).font(.body).foregroundStyle(Theme.text)
+            Text(draft.effectiveText).font(.system(size: 17)).foregroundStyle(Theme.text)
             if let a = draft.sourceAuthor {
-                Text("Quoting @\(a): \(draft.sourceText ?? "")")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(2)
+                Text("\(draft.isReply ? "Replying to" : "Quoting") @\(a): \(draft.sourceText ?? "")")
+                    .font(.system(size: 14)).foregroundStyle(Theme.muted).lineLimit(2)
             }
             if let p = draft.performance {
                 HStack(spacing: 14) {
@@ -76,15 +87,23 @@ struct HistoryRow: View {
                 }
             }
             if let e = draft.error, draft.status == .failed || draft.status == .skipped {
-                Text(e).font(.footnote).foregroundStyle(draft.status == .failed ? Theme.red : Theme.muted)
+                Text(e).font(.system(size: 14)).foregroundStyle(draft.status == .failed ? Theme.red : Theme.muted)
             }
             if let u = draft.postedURL {
                 Link(destination: u) {
-                    Label("Open on X", systemImage: "arrow.up.right.square").font(.subheadline.weight(.semibold))
+                    HStack(spacing: 6) {
+                        Text("Open on X")
+                        Image(systemName: "arrow.up.right")
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background(Theme.glass, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.stroke))
                 }
-                .frame(minHeight: 44)
             }
         }
-        .card()
+        .glass()
     }
 }

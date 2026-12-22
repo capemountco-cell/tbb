@@ -11,6 +11,9 @@
 //   POST /tbb-api/compose           {text, quote_url?, post_now?}
 //   PUT  /tbb-api/settings          partial settings
 //   POST /tbb-api/run               run a full cycle now
+//   GET  /tbb-api/campaigns         keyword campaigns with today's counts
+//   POST /tbb-api/campaigns         {keyword, url, mode, per_day, pitch}
+//   PUT  /tbb-api/campaigns/:id     partial campaign; DELETE removes it
 //
 // Secrets (Supabase > Edge Functions > Secrets): TWITTER_GETXAPI_KEY, TWITTER_AUTH_TOKEN,
 // TWITTER_OPENAI_API_KEY, optional TWITTER_CT0 and TWITTER_PROXY.
@@ -155,7 +158,8 @@ async function draftNew(s: Json, ai: OpenAIDrafter, report: core.Report | null) 
     return out;
   }
   const now = new Date();
-  const rows = await recentTweets(1);
+  // Posts found by keyword campaigns are theirs to answer, with the link.
+  const rows = (await recentTweets(1)).filter((r) => !String(r.source ?? "").startsWith("campaign:"));
   const pool = core.pickCandidates(rows, s.account, now, new Set(), 50);
   if (!pool.length) return out;
   const existing: Json[] = await must(db.from("tbb_drafts").select("source_tweet_id").in("source_tweet_id", pool.map((r) => r.id)));
@@ -175,6 +179,7 @@ async function draftNew(s: Json, ai: OpenAIDrafter, report: core.Report | null) 
         kind: "quote", source_tweet_id: src.id, source_url: src.url, source_author: src.author, source_text: src.text,
         source_metrics: { likes: src.likes, retweets: src.retweets, replies: src.replies, quotes: src.quotes, views: src.views, followers: src.author_followers, created_at: src.created_at },
         options: res.options,
+        topic: res.topic,
       };
       if (!res.options.length) {
         out.declined++;
@@ -189,6 +194,100 @@ async function draftNew(s: Json, ai: OpenAIDrafter, report: core.Report | null) 
     }
   }));
   return out;
+}
+
+// ---- keyword campaigns -----------------------------------------------------
+async function campaignDraftCounts(): Promise<Map<string, number>> {
+  const since = new Date(Date.now() - 86_400_000).toISOString();
+  const rows: Json[] = await must(db.from("tbb_drafts").select("campaign_id").not("campaign_id", "is", null).gte("created_at", since)
+    .not("status", "in", "(skipped,expired,failed)"));
+  const m = new Map<string, number>();
+  for (const r of rows) m.set(r.campaign_id, (m.get(r.campaign_id) ?? 0) + 1);
+  return m;
+}
+
+async function runCampaigns(s: Json, x: GetXAPI, ai: OpenAIDrafter) {
+  const out = { drafted: 0, declined: 0, errors: [] as string[] };
+  const list: core.Campaign[] = await must(db.from("tbb_campaigns").select("*").eq("enabled", true));
+  if (!list.length || !SECRETS.openai() || !SECRETS.getxapi()) return out;
+  const counts = await campaignDraftCounts();
+  const now = new Date();
+  await Promise.all(list.map(async (c) => {
+    if (!core.campaignDue(c, counts.get(c.id) ?? 0, now)) return;
+    try {
+      await db.from("tbb_campaigns").update({ last_run_at: now.toISOString() }).eq("id", c.id);
+      const raw = await x.search(core.campaignQuery(c.keyword, s.account), "Latest");
+      await storeTweets(raw, `campaign:${c.id}`);
+      const rows = raw.filter((t: Json) => !t?.retweeted_tweet).map((t: Json) => core.normalizeTweet(t, `campaign:${c.id}`)).filter(Boolean) as core.TweetRow[];
+      const ids = rows.map((r) => r.id);
+      const seen: Json[] = ids.length ? await must(db.from("tbb_drafts").select("source_tweet_id").in("source_tweet_id", ids)) : [];
+      const target = core.pickCampaignTarget(rows, c.keyword, s.account, new Set(seen.map((d) => d.source_tweet_id)), now);
+      if (!target) return;
+      const { system, user } = core.campaignPrompt(target, c, s.voice, s.account);
+      const res = await ai.draft(s.openai_model, system, user);
+      const options = res.options.map((o) => ({ ...o, text: core.ensureLink(o.text, c.url) })).filter((o) => core.xLength(o.text) <= core.MAX_TWEET);
+      const base = {
+        kind: c.mode === "reply" ? "reply" : "quote", campaign_id: c.id, topic: res.topic,
+        source_tweet_id: target.id, source_url: target.url, source_author: target.author, source_text: target.text,
+        source_metrics: { likes: target.likes, retweets: target.retweets, replies: target.replies, quotes: target.quotes, views: target.views, followers: target.author_followers, created_at: target.created_at },
+        options,
+      };
+      if (!options.length) {
+        out.declined++;
+        await db.from("tbb_drafts").insert({ ...base, status: "skipped", decided_by: "auto", error: "Model declined: off topic or sensitive" });
+        return;
+      }
+      // Quote tweets go out on their own like any draft. Replies wait for the owner: no auto_post_at.
+      const autoAt = c.mode === "quote" ? new Date(Date.now() + s.approval_window_minutes * 60_000).toISOString() : null;
+      const { error } = await db.from("tbb_drafts").insert({ ...base, status: "pending", auto_post_at: autoAt });
+      if (!error) out.drafted++;
+    } catch (e) {
+      out.errors.push(`campaign ${c.keyword}: ${(e as Error).message}`.slice(0, 300));
+    }
+  }));
+  return out;
+}
+
+async function campaignsWithStats(): Promise<Json[]> {
+  const list: Json[] = await must(db.from("tbb_campaigns").select("*").order("created_at"));
+  if (!list.length) return [];
+  const since = new Date(Date.now() - 86_400_000).toISOString();
+  const recent: Json[] = await must(db.from("tbb_drafts").select("campaign_id,status,created_at,source_author,source_text,posted_at")
+    .in("campaign_id", list.map((c) => c.id)).gte("created_at", since).order("created_at", { ascending: false }));
+  return list.map((c) => {
+    const mine = recent.filter((d) => d.campaign_id === c.id);
+    const last = mine[0];
+    return {
+      ...c,
+      posted_today: mine.filter((d) => d.status === "posted").length,
+      waiting: mine.filter((d) => ["pending", "approved"].includes(d.status)).length,
+      last_match: last ? { author: last.source_author, text: last.source_text, at: last.created_at, status: last.status } : null,
+    };
+  });
+}
+
+function cleanCampaign(body: Json, partial: boolean): Json {
+  const out: Json = {};
+  if (!partial || "keyword" in body) out.keyword = String(body?.keyword ?? "").trim().slice(0, 100);
+  if (!partial || "url" in body) {
+    let u = String(body?.url ?? "").trim();
+    if (u && !/^https?:\/\//i.test(u)) u = `https://${u}`;
+    out.url = u;
+  }
+  if (!partial || "mode" in body) out.mode = body?.mode === "reply" ? "reply" : "quote";
+  if (!partial || "per_day" in body) out.per_day = Math.max(1, Math.min(10, Math.trunc(Number(body?.per_day) || 5)));
+  if (!partial || "pitch" in body) out.pitch = String(body?.pitch ?? "").trim().slice(0, 300);
+  if ("enabled" in (body ?? {})) out.enabled = !!body.enabled;
+  return out;
+}
+
+async function topicReport(): Promise<core.TopicStat[]> {
+  const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  const posts: Json[] = await must(db.from("tbb_drafts").select("posted_tweet_id,topic").eq("status", "posted").gte("posted_at", since).not("posted_tweet_id", "is", null));
+  if (!posts.length) return [];
+  const perf: Json[] = await must(db.from("tbb_tweets").select("id,likes,retweets,replies,quotes").in("id", posts.map((p) => p.posted_tweet_id)));
+  const byId = new Map(perf.map((p) => [p.id, p]));
+  return core.topicStats(posts.map((p) => ({ topic: p.topic, ...(byId.get(p.posted_tweet_id) ?? { likes: 0, retweets: 0, replies: 0, quotes: 0 }) })));
 }
 
 // ---- posting ---------------------------------------------------------------
@@ -228,7 +327,11 @@ async function postOne(s: Json, x: GetXAPI, draftId?: string): Promise<Json> {
   const claimed: Json[] = await must(db.from("tbb_drafts").update({ status: "posting", posting_at: now.toISOString() }).eq("id", draft.id).eq("status", prev).select("id"));
   if (!claimed.length) return { posted: false, reason: "Already being posted" };
 
-  const text = core.noDashes(draftText(draft)); // dashes read as AI-written, even in text you edited
+  let text = core.noDashes(draftText(draft)); // dashes read as AI-written, even in text you edited
+  if (draft.campaign_id) {
+    const c = await must(db.from("tbb_campaigns").select("url").eq("id", draft.campaign_id).maybeSingle()) as Json;
+    if (c?.url) text = core.ensureLink(text, c.url);
+  }
   const decided = prev === "pending" ? "auto" : (draft.decided_by ?? "you");
   if (!text) {
     await db.from("tbb_drafts").update({ status: "failed", error: "Empty text", decided_by: decided }).eq("id", draft.id);
@@ -245,7 +348,9 @@ async function postOne(s: Json, x: GetXAPI, draftId?: string): Promise<Json> {
   }
   try {
     const res = await x.createTweet({
-      authToken: SECRETS.xAuth(), text, quoteUrl: draft.source_url,
+      authToken: SECRETS.xAuth(), text,
+      quoteUrl: draft.kind === "reply" ? null : draft.source_url,
+      replyTo: draft.kind === "reply" ? draft.source_tweet_id : null,
       ct0: env("TWITTER_CT0") || undefined, proxy: env("TWITTER_PROXY") || undefined,
     });
     const tweetId = res?.id ? String(res.id) : null;
@@ -317,6 +422,8 @@ async function cycle(force: boolean): Promise<Json> {
     const report = await makeReport(s);
     out.draft = await draftNew(s, ai, report);
     await logRun("draft", out.draft);
+    out.campaigns = await runCampaigns(s, x, ai);
+    if (out.campaigns.drafted || out.campaigns.errors.length) await logRun("campaign", out.campaigns);
     // A fresh draft with a zero approval window can go straight out.
     if (!out.post?.posted) out.post = await postOne(s, x);
     return out;
@@ -363,6 +470,7 @@ async function state(): Promise<Json> {
       server_time: new Date().toISOString(),
     },
     queue: pending,
+    campaigns: await campaignsWithStats(),
     history: (history as Json[]).map((d) => ({ ...d, performance: perfById.get(d.posted_tweet_id) ?? null })),
   };
 }
@@ -415,7 +523,7 @@ async function handle(req: Request): Promise<Response> {
 
   if (path === "/report" && m === "GET") {
     const r = await latestReport() ?? core.buildReport(await recentTweets(7), (await getSettings()).account, new Date());
-    return json(r);
+    return json({ ...r, topics: await topicReport() });
   }
 
   if (path === "/settings" && m === "PUT") {
@@ -444,6 +552,28 @@ async function handle(req: Request): Promise<Response> {
       await flush();
     }
     return json({ draft: d, post });
+  }
+
+  if (path === "/campaigns" && m === "GET") return json(await campaignsWithStats());
+  if (path === "/campaigns" && m === "POST") {
+    const c = cleanCampaign(body, false);
+    if (!c.keyword) return json({ error: "Enter a keyword" }, 400);
+    if (!/^https?:\/\/[^\s.]+\.[^\s]+$/i.test(c.url)) return json({ error: "Enter a full link, like https://example.com" }, 400);
+    await must(db.from("tbb_campaigns").insert(c));
+    return json(await state());
+  }
+  const cm = /^\/campaigns\/([0-9a-f-]{36})$/.exec(path);
+  if (cm && m === "PUT") {
+    const c = cleanCampaign(body, true);
+    if ("keyword" in c && !c.keyword) return json({ error: "Enter a keyword" }, 400);
+    if ("url" in c && !/^https?:\/\/[^\s.]+\.[^\s]+$/i.test(c.url)) return json({ error: "Enter a full link, like https://example.com" }, 400);
+    await must(db.from("tbb_campaigns").update(c).eq("id", cm[1]));
+    return json(await state());
+  }
+  if (cm && m === "DELETE") {
+    await db.from("tbb_drafts").update({ status: "skipped", decided_by: "you" }).eq("campaign_id", cm[1]).in("status", ["pending", "approved"]);
+    await must(db.from("tbb_campaigns").delete().eq("id", cm[1]));
+    return json(await state());
   }
 
   const dm = /^\/drafts\/([0-9a-f-]{36})\/(save|post|skip)$/.exec(path);

@@ -1,122 +1,211 @@
-import Charts
 import SwiftUI
 
 struct InsightsView: View {
     @EnvironmentObject var model: AppModel
+    @State private var sheet: Detail?
+
+    enum Detail: String, Identifiable {
+        case rising = "Taking off right now", patterns = "What winners have in common", winners = "Quotes that beat the original",
+             top = "Top quote tweets", own = "Your recent posts"
+        var id: String { rawValue }
+    }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if let r = model.report {
-                        content(r)
-                    } else {
-                        Text("Insights appear after the first scan.")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.muted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 30)
-                            .card()
-                    }
+        Screen(trailing: { EmptyView() }) {
+            if let r = model.report {
+                content(r)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Eyebrow(text: "Insights")
+                    Headline(lead: "Nothing yet.", tail: "Insights appear after the first scan.")
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 24)
+                .padding(.top, 6)
             }
-            .background(Theme.bg.ignoresSafeArea())
-            .refreshable { await model.refresh() }
-            .navigationTitle("Insights")
-            .statusLine()
+        }
+        .sheet(item: $sheet) { d in
+            if let r = model.report { DetailSheet(detail: d, report: r) }
         }
     }
 
+    private var topics: [TopicStat] { model.report?.topics ?? [] }
+
     @ViewBuilder private func content(_ r: Report) -> some View {
-        Text("Last \(r.windowDays) days · \(r.counts.tweets) posts analysed · updated \(Fmt.age(r.generatedAt)) ago")
-            .font(.footnote)
-            .foregroundStyle(Theme.muted)
+        VStack(alignment: .leading, spacing: 8) {
+            Eyebrow(text: "Insights · last \(r.windowDays) days")
+            if let best = topics.first, best.posts >= 1 {
+                Headline(lead: "\(best.topic) is your lane", tail: "so far.")
+            } else {
+                Headline(lead: "Finding your lane.", tail: "Every post you make teaches it.")
+            }
+        }
+        .padding(.top, 6)
 
-        HStack(spacing: 12) {
-            ForEach(r.comparison) { c in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(c.type).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.muted)
+        TopicsCard(topics: topics)
+
+        HStack(spacing: 10) {
+            ForEach(r.comparison.prefix(2)) { c in
+                VStack(alignment: .leading, spacing: 4) {
                     Text(Fmt.score(c.medianScore))
-                        .font(.system(.title, design: .rounded).weight(.bold).monospacedDigit())
-                        .foregroundStyle(c.type.hasPrefix("Quote") ? Theme.accent : Theme.text)
-                    Text("median score · \(c.count) posts").font(.caption).foregroundStyle(Theme.muted)
-                    if let rate = c.medianRatePct {
-                        Text(String(format: "%.2f%% engagement", rate)).font(.caption).foregroundStyle(Theme.muted)
-                    }
+                        .font(.system(size: 28, weight: .bold).monospacedDigit())
+                        .foregroundStyle(Theme.text)
+                    Text(c.type.hasPrefix("Quote") ? "quote tweet score" : "original post score")
+                        .font(.system(size: 14)).foregroundStyle(Theme.muted)
                 }
-                .card()
+                .glass()
             }
         }
-        Text("Score = engagement (likes ×1, reposts ×2, quotes ×3, replies and bookmarks ×1.5) ÷ √followers, so smaller accounts that punch above their weight show up too.")
-            .font(.caption)
-            .foregroundStyle(Theme.muted)
+        Text("Score is engagement for the account's size, so smaller accounts that punch above their weight count too. \(r.counts.tweets) posts looked at.")
+            .font(.system(size: 13)).foregroundStyle(Theme.faint)
+            .padding(.horizontal, 2)
 
-        if !r.candidates.isEmpty {
-            SectionTitle(text: "Taking off right now")
-            Text("Fresh posts climbing fastest. The bot drafts quote tweets for these first.")
-                .font(.footnote).foregroundStyle(Theme.muted)
-            ForEach(r.candidates.prefix(5)) { t in
-                TweetCard(tweet: t, trailing: t.perHour.map { "\(Fmt.compact(Int($0)))/h" })
+        VStack(spacing: 0) {
+            row(.rising, count: r.candidates.count)
+            RowDivider()
+            row(.patterns, count: r.patterns.count)
+            RowDivider()
+            row(.winners, count: r.winners.count)
+            RowDivider()
+            row(.top, count: r.topQuotes.count)
+            if !r.own.isEmpty {
+                RowDivider()
+                row(.own, count: r.own.count)
             }
         }
+        .glass(padding: 0)
+    }
 
-        if !r.patterns.isEmpty {
-            SectionTitle(text: "What winning quote tweets have in common")
-            ForEach(r.patterns) { p in
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(p.feature).font(.headline).foregroundStyle(Theme.text)
-                    Chart(p.values) { v in
-                        BarMark(x: .value("Median score", v.median), y: .value(p.feature, v.value))
-                            .foregroundStyle(v.id == p.values.first?.id ? Theme.accent : Theme.stroke)
-                            .cornerRadius(6)
-                            .annotation(position: .trailing) {
-                                Text("\(Fmt.score(v.median)) · n=\(v.count)").font(.caption2).foregroundStyle(Theme.muted)
+    private func row(_ d: Detail, count: Int) -> some View {
+        Button {
+            sheet = d
+        } label: {
+            HStack {
+                Text(d.rawValue).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+                Spacer()
+                Text("\(count)").font(.system(size: 15).monospacedDigit()).foregroundStyle(Theme.muted)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.faint)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(count == 0)
+        .opacity(count == 0 ? 0.5 : 1)
+    }
+}
+
+/// "Best topics for you": the account's own posts grouped by the topic of what they
+/// answered, ranked by average likes. The leader is yellow.
+struct TopicsCard: View {
+    let topics: [TopicStat]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Best topics for you").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
+                Spacer()
+                Text("avg likes per post").font(.system(size: 13)).foregroundStyle(Theme.muted)
+            }
+            if topics.isEmpty {
+                Text("Each post the bot makes is tagged with the topic of the post it answers. Once a few have had time to collect likes, the ranking shows here.")
+                    .font(.system(size: 14)).foregroundStyle(Theme.muted)
+            } else {
+                let top = max(topics.map(\.avgLikes).max() ?? 1, 1)
+                ForEach(Array(topics.prefix(6).enumerated()), id: \.element.id) { i, t in
+                    HStack(spacing: 12) {
+                        Text(t.topic)
+                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                            .frame(width: 104, alignment: .leading)
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.08))
+                                Capsule().fill(i == 0 ? Theme.amber : Color.white)
+                                    .frame(width: max(10, g.size.width * t.avgLikes / top))
                             }
+                        }
+                        .frame(height: 8)
+                        Text(Fmt.score(t.avgLikes))
+                            .font(.system(size: 15).monospacedDigit()).foregroundStyle(Theme.muted)
+                            .frame(minWidth: 30, alignment: .trailing)
                     }
-                    .chartXAxis(.hidden)
-                    .chartYAxis {
-                        AxisMarks { _ in AxisValueLabel().foregroundStyle(Theme.muted) }
-                    }
-                    .frame(height: CGFloat(max(p.values.count, 2)) * 34)
+                    .frame(minHeight: 28)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(t.topic): \(Fmt.score(t.avgLikes)) likes per post, \(t.posts) posts")
                 }
-                .card()
+                let few = topics.contains { $0.posts < 5 }
+                Text(few ? "Needs about 5 posts per topic before the ranking means much." : "From your last 30 days of posts.")
+                    .font(.system(size: 13)).foregroundStyle(Theme.faint)
             }
         }
+        .glass()
+    }
+}
 
-        if !r.winners.isEmpty {
-            SectionTitle(text: "Quotes that beat the original")
-            Text("\(r.winnersTotal) of \(r.pairsTotal) quote tweets got more engagement than the post they quoted.")
-                .font(.footnote).foregroundStyle(Theme.muted)
-            ForEach(r.winners.prefix(8)) { w in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("@\(w.quote.author ?? "?")").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                        Spacer()
-                        Pill(text: String(format: "%.1f× the original", w.ratio), color: Theme.green)
-                    }
-                    Text(w.quote.text ?? "").font(.body).foregroundStyle(Theme.text)
-                    Text("Quoting @\(w.original.author ?? "?"): \(w.original.text ?? "")")
-                        .font(.footnote).foregroundStyle(Theme.muted).lineLimit(2)
+struct DetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let detail: InsightsView.Detail
+    let report: Report
+
+    var body: some View {
+        SheetScreen(title: detail.rawValue, onClose: { dismiss() }, bottom: { EmptyView() }) {
+            switch detail {
+            case .rising:
+                Text("Fresh posts climbing fastest. The bot writes posts for these first.")
+                    .font(.system(size: 14)).foregroundStyle(Theme.muted)
+                ForEach(report.candidates.prefix(12)) { t in
+                    TweetCard(tweet: t, trailing: t.perHour.map { "\(Fmt.compact(Int($0)))/h" })
                 }
-                .card()
+            case .patterns:
+                ForEach(report.patterns) { p in PatternCard(pattern: p) }
+            case .winners:
+                Text("\(report.winnersTotal) of \(report.pairsTotal) quote tweets got more engagement than the post they quoted.")
+                    .font(.system(size: 14)).foregroundStyle(Theme.muted)
+                ForEach(report.winners.prefix(12)) { w in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("@\(w.quote.author ?? "?")").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                            Spacer()
+                            Chip(text: String(format: "%.1f× the original", w.ratio), color: Theme.green)
+                        }
+                        Text(w.quote.text ?? "").font(.system(size: 16)).foregroundStyle(Theme.text)
+                        Text("Quoting @\(w.original.author ?? "?"): \(w.original.text ?? "")")
+                            .font(.system(size: 14)).foregroundStyle(Theme.muted).lineLimit(2)
+                    }
+                    .glass()
+                }
+            case .top:
+                ForEach(report.topQuotes) { t in TweetCard(tweet: t, trailing: "score \(Fmt.score(t.score))") }
+            case .own:
+                ForEach(report.own) { t in TweetCard(tweet: t, trailing: t.kind?.capitalized) }
             }
         }
+    }
+}
 
-        if !r.topQuotes.isEmpty {
-            SectionTitle(text: "Top quote tweets")
-            ForEach(r.topQuotes) { t in
-                TweetCard(tweet: t, trailing: "score \(Fmt.score(t.score))")
+struct PatternCard: View {
+    let pattern: Pattern
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(pattern.feature).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
+            let top = max(pattern.values.map(\.median).max() ?? 1, 0.1)
+            ForEach(Array(pattern.values.enumerated()), id: \.element.id) { i, v in
+                HStack(spacing: 12) {
+                    Text(v.value).font(.system(size: 15)).foregroundStyle(Theme.text).lineLimit(1)
+                        .frame(width: 104, alignment: .leading)
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.08))
+                            Capsule().fill(i == 0 ? Theme.amber : Color.white).frame(width: max(10, g.size.width * v.median / top))
+                        }
+                    }
+                    .frame(height: 8)
+                    Text("\(Fmt.score(v.median)) · \(v.count)").font(.system(size: 13).monospacedDigit()).foregroundStyle(Theme.muted)
+                }
+                .frame(minHeight: 28)
             }
         }
-
-        if !r.own.isEmpty {
-            SectionTitle(text: "Your account")
-            ForEach(r.own) { t in
-                TweetCard(tweet: t, trailing: t.kind?.capitalized)
-            }
-        }
+        .glass()
     }
 }
 
@@ -126,15 +215,15 @@ struct TweetCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("@\(tweet.author ?? "?")").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                if let c = tweet.createdAt { Text("· \(Fmt.age(c))").font(.subheadline).foregroundStyle(Theme.muted) }
+            HStack(spacing: 6) {
+                Text("@\(tweet.author ?? "?")").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                if let c = tweet.createdAt { Text("· \(Fmt.age(c))").font(.system(size: 15)).foregroundStyle(Theme.muted) }
                 Spacer()
-                if let trailing { Text(trailing).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.accent) }
+                if let trailing { Text(trailing).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.amber) }
             }
-            Text(tweet.text ?? "").font(.body).foregroundStyle(Theme.text).lineLimit(6)
+            Text(tweet.text ?? "").font(.system(size: 16)).foregroundStyle(Theme.text).lineLimit(6)
             if let qa = tweet.quotedAuthor {
-                Text("Quoting @\(qa): \(tweet.quotedText ?? "")").font(.footnote).foregroundStyle(Theme.muted).lineLimit(2)
+                Text("Quoting @\(qa): \(tweet.quotedText ?? "")").font(.system(size: 14)).foregroundStyle(Theme.muted).lineLimit(2)
             }
             HStack(spacing: 14) {
                 Metric(symbol: "heart", value: tweet.likes)
@@ -143,12 +232,15 @@ struct TweetCard: View {
                 Metric(symbol: "eye", value: tweet.views)
                 Spacer()
                 if let u = tweet.url.flatMap(URL.init(string:)) {
-                    Link(destination: u) { Image(systemName: "arrow.up.right.square") }
-                        .frame(minWidth: 44, minHeight: 44)
-                        .accessibilityLabel("Open on X")
+                    Link(destination: u) {
+                        Image(systemName: "arrow.up.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.muted)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Open on X")
                 }
             }
+            .padding(.bottom, -8)
         }
-        .card()
+        .glass()
     }
 }

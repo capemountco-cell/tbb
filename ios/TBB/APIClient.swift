@@ -161,6 +161,13 @@ struct APIClient {
     func skip(draftID: String) async throws {
         let _: ActionReply = try await send("POST", "drafts/\(draftID)/skip", body: [String: String]())
     }
+    func createCampaign(_ c: CampaignInput) async throws -> AppState { try await send("POST", "campaigns", body: c) }
+    func updateCampaign(id: String, _ c: CampaignInput) async throws -> AppState { try await send("PUT", "campaigns/\(id)", body: c) }
+    func setCampaign(id: String, enabled: Bool) async throws -> AppState {
+        try await send("PUT", "campaigns/\(id)", body: ["enabled": enabled])
+    }
+    func deleteCampaign(id: String) async throws -> AppState { try await send("DELETE", "campaigns/\(id)") }
+
     func compose(text: String, quoteURL: String?, postNow: Bool) async throws -> ComposeReply {
         try await send("POST", "compose", body: Compose(text: text, quoteUrl: quoteURL, postNow: postNow))
     }
@@ -176,7 +183,6 @@ struct SettingsPatch: Encodable {
     var watchQueries: [String]
     var watchAccounts: [String]
     var paused: Bool
-    var dryRun: Bool
     var autoPost: Bool
     var approvalWindowMinutes: Int
     var maxPostsPerDay: Int
@@ -190,7 +196,7 @@ struct SettingsPatch: Encodable {
 
     init(_ s: BotSettings) {
         account = s.account; watchQueries = s.watchQueries; watchAccounts = s.watchAccounts; paused = s.paused
-        dryRun = s.dryRun; autoPost = s.autoPost; approvalWindowMinutes = s.approvalWindowMinutes
+        autoPost = s.autoPost; approvalWindowMinutes = s.approvalWindowMinutes
         maxPostsPerDay = s.maxPostsPerDay; minGapMinutes = s.minGapMinutes; collectIntervalMinutes = s.collectIntervalMinutes
         draftsPerCycle = s.draftsPerCycle; quoteDives = s.quoteDives; dailyCallBudget = s.dailyCallBudget
         voice = s.voice; openaiModel = s.openaiModel

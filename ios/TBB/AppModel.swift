@@ -93,19 +93,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The 30-second background poll: no "Updating" flicker, only a change if it goes offline or comes back.
     func refreshQuietly() async {
         guard let client, !loading else { return }
-        let before = connection
-        connection = .updating
         do {
             apply(try await client.state())
         } catch is CancellationError {
-            if connection == .updating { connection = before }
         } catch APIError.transport {
             connection = .offline
         } catch {
             // Other failures are shown when the person acts; a background poll stays quiet.
-            if connection == .updating { connection = before }
         }
     }
 
@@ -184,6 +181,51 @@ final class AppModel: ObservableObject {
             show("Scan finished", error: false)
             await refresh()
         } catch { handle(error) }
+    }
+
+    // MARK: campaigns
+
+    var campaigns: [Campaign] { state?.campaigns ?? [] }
+
+    /// Creates the campaign, or saves changes to an existing one. True when it worked.
+    func saveCampaign(_ input: CampaignInput, id: String?) async -> Bool {
+        guard let client else { return false }
+        var c = input
+        c.keyword = input.trimmedKeyword
+        c.url = input.normalizedURL ?? input.url
+        c.pitch = input.pitch.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            if let id { apply(try await client.updateCampaign(id: id, c)) } else { apply(try await client.createCampaign(c)) }
+            show(id == nil ? "Campaign started" : "Campaign saved", error: false)
+            return true
+        } catch {
+            handle(error)
+            return false
+        }
+    }
+
+    func setCampaign(_ c: Campaign, enabled: Bool) async {
+        guard let client else { return }
+        // Optimistic: flip it straight away.
+        if let i = state?.campaigns?.firstIndex(where: { $0.id == c.id }) { state?.campaigns?[i].enabled = enabled }
+        do {
+            apply(try await client.setCampaign(id: c.id, enabled: enabled))
+        } catch {
+            handle(error)
+            await refreshQuietly()
+        }
+    }
+
+    func deleteCampaign(_ c: Campaign) async -> Bool {
+        guard let client else { return false }
+        do {
+            apply(try await client.deleteCampaign(id: c.id))
+            show("Campaign deleted", error: false)
+            return true
+        } catch {
+            handle(error)
+            return false
+        }
     }
 
     // MARK: helpers
