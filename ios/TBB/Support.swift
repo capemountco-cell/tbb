@@ -47,6 +47,8 @@ enum Fmt {
     static func compact(_ n: Int) -> String {
         let a = abs(n)
         func f(_ v: Double, _ s: String) -> String {
+            // Three digits or more need no decimal: 145.9K reads as 146K.
+            if abs(v) >= 100 { return String(Int(v.rounded())) + s }
             let r = (v * 10).rounded() / 10
             return (r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)) + s
         }

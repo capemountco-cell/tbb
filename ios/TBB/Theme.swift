@@ -298,9 +298,13 @@ struct Metric: View {
     var symbol: String
     var value: Int
     var body: some View {
-        Label(Fmt.compact(value), systemImage: symbol)
-            .labelStyle(.titleAndIcon)
-            .font(.footnote.monospacedDigit())
-            .foregroundStyle(Theme.muted)
+        // Icon and number side by side on one line; never wraps.
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 13))
+            Text(Fmt.compact(value)).font(.system(size: 14).monospacedDigit())
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .foregroundStyle(Theme.muted)
     }
 }

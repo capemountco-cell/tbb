@@ -42,6 +42,8 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(Fmt.compact(1_234), "1.2K")
         XCTAssertEqual(Fmt.compact(10_000), "10K")
         XCTAssertEqual(Fmt.compact(3_400_000), "3.4M")
+        XCTAssertEqual(Fmt.compact(145_900), "146K")
+        XCTAssertEqual(Fmt.compact(10_800), "10.8K")
     }
 
     func testCountdownAndAge() {
