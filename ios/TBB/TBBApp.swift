@@ -92,9 +92,12 @@ struct TabBar: View {
                 Button {
                     tab = t
                 } label: {
-                    VStack(spacing: 4) {
+                    // Icons only: every icon sits in the same 28 pt box so they line up,
+                    // with a small dot under the one you're on.
+                    VStack(spacing: 6) {
                         Image(systemName: t.symbol)
-                            .font(.system(size: 20, weight: tab == t ? .semibold : .regular))
+                            .font(.system(size: 22, weight: tab == t ? .semibold : .regular))
+                            .frame(width: 28, height: 28)
                             .overlay(alignment: .topTrailing) {
                                 if t == .queue, badge > 0 {
                                     Text("\(badge)")
@@ -103,10 +106,10 @@ struct TabBar: View {
                                         .padding(.horizontal, 5)
                                         .frame(minWidth: 18, minHeight: 18)
                                         .background(Theme.amber, in: Capsule())
-                                        .offset(x: 14, y: -6)
+                                        .offset(x: 12, y: -6)
                                 }
                             }
-                        Text(t.rawValue).font(.system(size: 12, weight: tab == t ? .semibold : .regular))
+                        Circle().fill(tab == t ? Theme.text : Color.clear).frame(width: 4, height: 4)
                     }
                     .foregroundStyle(tab == t ? Theme.text : Theme.muted)
                     .frame(maxWidth: .infinity, minHeight: 56)
