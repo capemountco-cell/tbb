@@ -316,7 +316,7 @@ export function draftPrompt(source: TweetRow, report: Report | null, voice: stri
       lines.push("Quote tweets that performed best recently (score = engagement relative to follower count):");
       for (const q of best) lines.push(`- [score ${q.score}] ${oneLine(q.text, 220)}`);
     }
-    const beat = report.winners.slice(0, 6);
+    const beat = (report.winners ?? []).slice(0, 6);
     if (beat.length) {
       lines.push("");
       lines.push("Quote tweets that got more engagement than the post they quoted (learn what made them win):");
