@@ -296,7 +296,13 @@ async function topicReport(): Promise<core.TopicStat[]> {
 
 async function accountReport(): Promise<core.AccountStats> {
   const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
-  const posts: Json[] = await must(db.from("tbb_drafts").select("posted_at,posted_tweet_id").eq("status", "posted").gte("posted_at", since).not("posted_tweet_id", "is", null));
+  const posts: Json[] = [];
+  for (let from = 0; ; from += 1000) { // PostgREST returns at most 1000 rows a request
+    const page: Json[] = await must(db.from("tbb_drafts").select("posted_at,posted_tweet_id").eq("status", "posted").gte("posted_at", since)
+      .not("posted_tweet_id", "is", null).order("posted_at").range(from, from + 999));
+    posts.push(...page);
+    if (page.length < 1000) break;
+  }
   const ids = posts.map((p) => p.posted_tweet_id);
   const perf: Json[] = [];
   for (let i = 0; i < ids.length; i += 200) {
