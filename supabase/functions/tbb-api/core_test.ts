@@ -203,3 +203,28 @@ Deno.test("accountStats: sums views by day, tracks followers and picks the next 
   assertEquals(s.days.length, 30);
   assertEquals(s.days[29].day, "2026-12-22");
 });
+
+Deno.test("originals: due spreads posts over the day, and the angle names the source", () => {
+  const now = new Date("2026-12-22T12:00:00Z");
+  assertEquals(core.originalDue(4, [], now), true);
+  assertEquals(core.originalDue(4, ["2026-12-22T09:00:00Z"], now), false);
+  assertEquals(core.originalDue(4, ["2026-12-22T05:59:00Z"], now), true);
+  assertEquals(core.originalDue(0, [], now), false);
+  assertEquals(core.originalDue(2, ["2026-12-21T13:00:00Z", "2026-12-22T00:00:00Z"], now), false);
+  assertEquals(core.sourceIndexFromAngle("2: surprise", 3), 1);
+  assertEquals(core.sourceIndexFromAngle("surprise", 3), 0);
+  assertEquals(core.sourceIndexFromAngle("9: x", 3), 0);
+});
+
+Deno.test("originals: picks fresh English posts that are taking off", () => {
+  const now = new Date("2026-12-22T12:00:00Z");
+  const base = { url: null, author: "a", author_followers: 1000, is_quote: false, is_reply: false, has_media: false, quoted_id: null, quoted_author: null, quoted_text: null, source: "query:GTA", replies: 0, quotes: 0, views: 0, bookmarks: 0 };
+  const rows = [
+    { ...base, id: "1", lang: "en", text: "GTA 6 trailer three is out and the map looks huge, people are losing it", created_at: "2026-12-22T10:00:00Z", likes: 500, retweets: 50 },
+    { ...base, id: "2", lang: "ja", text: "日本語の投稿です。とても長いテキストがここに入りますよ、四十文字を超えるように書いています。", created_at: "2026-12-22T10:00:00Z", likes: 900, retweets: 50 },
+    { ...base, id: "3", lang: "en", text: "short", created_at: "2026-12-22T10:00:00Z", likes: 900, retweets: 50 },
+    { ...base, id: "4", lang: "en", text: "An old English post about anime that is long enough to count here", created_at: "2026-12-20T10:00:00Z", likes: 900, retweets: 50 },
+  ] as core.TweetRow[];
+  assertEquals(core.pickOriginalSources(rows, "me", now, new Set()).map((r) => r.id), ["1"]);
+  assertEquals(core.pickOriginalSources(rows, "me", now, new Set(["1"])).length, 0);
+});

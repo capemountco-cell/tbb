@@ -613,3 +613,52 @@ export function accountStats(
     days: list,
   };
 }
+
+// ---- original posts: explain what English-speaking fans are talking about, in Japanese -------
+/** Fresh English originals that are taking off, fastest first: material for an "overseas" post. */
+export function pickOriginalSources(rows: TweetRow[], account: string, now: Date, exclude: Set<string>, limit = 5): TweetRow[] {
+  return rows
+    .filter((r) => r.lang === "en" && !r.is_quote && !r.is_reply && !isOwn(r, account) && !exclude.has(r.id))
+    .filter((r) => !String(r.source ?? "").startsWith("campaign:") && [...(r.text ?? "")].length >= 40)
+    .filter((r) => (hoursOld(r, now) ?? 99) <= 24 && weightedEngagement(r) >= 50)
+    .sort((a, b) => (velocity(b, now) ?? 0) - (velocity(a, now) ?? 0))
+    .slice(0, limit);
+}
+
+/** Whether an original post is due: under the daily count and spread evenly across the day. */
+export function originalDue(perDay: number, last24h: string[], now: Date): boolean {
+  if (perDay <= 0 || last24h.length >= perDay) return false;
+  if (!last24h.length) return true;
+  const latest = Math.max(...last24h.map((t) => Date.parse(t)));
+  return now.getTime() - latest >= (24 / perDay) * 3_600_000 - 5 * 60_000;
+}
+
+export function originalPrompt(sources: TweetRow[], voice: string, account: string, options = 3) {
+  const lines: string[] = [];
+  lines.push(`You write original posts for the X account @${account || "me"}, which tells Japanese fans what English speaking fans are talking about in games, anime and cosplay.`);
+  lines.push("Goal: a post Japanese fans reply to, repost and bookmark, and that makes them follow the account to hear overseas news first.");
+  lines.push("");
+  lines.push("Rules:");
+  lines.push("- Write in natural, casual Japanese, like a fan, not a news site. At most 130 characters (X counts Japanese double). No links. No hashtags. Do not @mention anyone.");
+  lines.push("- Pick the one post below Japanese fans would care about most and explain it. You may open with 【海外で話題】 or a similar short tag, but vary it.");
+  lines.push("- Only state what the post itself says. Never invent facts, dates, prices, numbers or quotes. If it is a rumor or an opinion, say so (噂, ファンの声).");
+  lines.push("- Add a short reaction or a question that invites replies.");
+  lines.push("- Never use dashes as punctuation. Use a comma or a full stop instead.");
+  lines.push("- Nothing sexual or explicit, nothing involving minors, no leaks, no insults. If none of the posts is safe and worth it, return an empty options list.");
+  lines.push(`- Return ${options} options with different angles, best first, and set topic.`);
+  if (voice.trim()) {
+    lines.push("");
+    lines.push("The account's voice and style notes:");
+    lines.push(voice.trim());
+  }
+  const user = ["English posts taking off right now:", ""];
+  sources.forEach((s, i) => user.push(`${i + 1}. @${s.author} (${s.likes ?? 0} likes, ${s.retweets ?? 0} reposts): ${oneLine(s.text, 400)}`));
+  user.push("", "Start each option's angle with the number of the post it is about, like \"1: ...\".");
+  return { system: lines.join("\n"), user: user.join("\n") };
+}
+
+/** Which source an option is about, from an angle like "2: surprise". Defaults to the first. */
+export function sourceIndexFromAngle(angle: string, count: number): number {
+  const n = Number(/^\s*(\d+)/.exec(angle ?? "")?.[1]);
+  return Number.isInteger(n) && n >= 1 && n <= count ? n - 1 : 0;
+}

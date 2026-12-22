@@ -62,6 +62,7 @@ final class DecodingTests: XCTestCase {
     func testStateFromServer() throws {
         let state = try JSONDecoder.api.decode(AppState.self, from: Data(Fixtures.state.utf8))
         XCTAssertEqual(state.settings.account, "me")
+        XCTAssertEqual(state.settings.originalsPerDay, 4)
         XCTAssertEqual(state.settings.watchQueries, ["AI min_faves:300 lang:en"])
         XCTAssertTrue(state.status.secrets.getxapi)
         XCTAssertFalse(state.status.secrets.xAuthToken)
@@ -352,7 +353,7 @@ enum Fixtures {
     {
       "settings": {"id":1,"account":"me","watch_queries":["AI min_faves:300 lang:en"],"watch_accounts":[],"paused":false,
         "dry_run":true,"auto_post":true,"approval_window_minutes":30,"max_posts_per_day":24,"min_gap_minutes":30,
-        "collect_interval_minutes":30,"drafts_per_cycle":3,"quote_dives":3,"daily_call_budget":1500,"voice":"",
+        "collect_interval_minutes":30,"drafts_per_cycle":3,"quote_dives":3,"originals_per_day":4,"daily_call_budget":1500,"voice":"",
         "openai_model":"gpt-5-mini","last_collect_at":"2026-12-21T19:00:00.123456+00:00","last_report_at":null,
         "updated_at":"2026-12-21T19:00:00+00:00"},
       "status": {"secrets":{"getxapi":true,"x_auth_token":false,"openai":true},"calls_today":12,"posts_today":2,

@@ -137,7 +137,9 @@ struct DraftCard: View {
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.muted)
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                if draft.campaignId != nil {
+                if draft.isOriginal {
+                    Chip(text: "Your own post · based on", color: Theme.amber)
+                } else if draft.campaignId != nil {
                     HStack(spacing: 8) {
                         Chip(text: draft.isReply ? "Reply" : "Quote tweet")
                         if let c = campaign { Chip(text: "“\(c.keyword)”", color: Theme.amber) }
@@ -156,7 +158,7 @@ struct DraftCard: View {
                                 .foregroundStyle(Theme.muted)
                                 .frame(width: 44, height: 44)
                         }
-                        .accessibilityLabel("Open the original post on X")
+                        .accessibilityLabel(draft.isOriginal ? "Open the post this is based on" : "Open the original post on X")
                     }
                 }
                 .padding(.trailing, -10)
@@ -282,7 +284,7 @@ struct QueuedRow: View {
         Button(action: onTap) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(draft.isManual ? "Your post" : "@\(draft.sourceAuthor ?? "unknown")" + (draft.isReply ? " · reply" : ""))
+                    Text(draft.isManual ? "Your post" : "@\(draft.sourceAuthor ?? "unknown")" + (draft.isReply ? " · reply" : draft.isOriginal ? " · your own post" : ""))
                         .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.muted)
                     Text(draft.effectiveText)
                         .font(.system(size: 16)).foregroundStyle(Theme.text)

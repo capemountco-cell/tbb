@@ -18,6 +18,7 @@ struct BotSettings: Codable, Equatable {
     var collectIntervalMinutes: Int
     var draftsPerCycle: Int
     var quoteDives: Int
+    var originalsPerDay: Int?
     var dailyCallBudget: Int
     var voice: String
     var openaiModel: String
@@ -123,6 +124,8 @@ struct Draft: Codable, Identifiable, Equatable {
 
     var isManual: Bool { kind == "manual" }
     var isReply: Bool { kind == "reply" }
+    /// The bot's own post, explaining an English post for Japanese fans. Not a quote tweet.
+    var isOriginal: Bool { kind == "original" }
 }
 
 struct AppState: Codable, Equatable {
@@ -366,6 +369,10 @@ extension RunLog {
             let errs = summary["errors"]?.array?.compactMap(\.string) ?? []
             if n == 0, let e = errs.first { return e }
             return "Drafted \(n) quote tweet\(n == 1 ? "" : "s")"
+        case "original":
+            let n = Int(summary["drafted"]?.number ?? 0)
+            if n == 0, let e = summary["errors"]?.array?.compactMap(\.string).first { return e }
+            return n > 0 ? "Wrote an original post" : "Skipped an original post"
         case "campaign":
             let n = Int(summary["drafted"]?.number ?? 0)
             if n == 0, let e = summary["errors"]?.array?.compactMap(\.string).first { return e }

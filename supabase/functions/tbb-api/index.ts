@@ -37,7 +37,7 @@ const SETTINGS_EDITABLE = [
   // dry_run is deliberately not editable from the app: the owner asked for real posting only.
   "account", "watch_queries", "watch_accounts", "paused", "auto_post", "approval_window_minutes",
   "max_posts_per_day", "min_gap_minutes", "collect_interval_minutes", "drafts_per_cycle", "quote_dives",
-  "daily_call_budget", "voice", "openai_model",
+  "daily_call_budget", "voice", "openai_model", "originals_per_day",
 ] as const;
 
 const json = (body: Json, status = 200) =>
@@ -197,6 +197,45 @@ async function draftNew(s: Json, ai: OpenAIDrafter, report: core.Report | null) 
       out.errors.push(`draft ${src.id}: ${(e as Error).message}`.slice(0, 300));
     }
   }));
+  return out;
+}
+
+// ---- original posts --------------------------------------------------------
+async function draftOriginal(s: Json, ai: OpenAIDrafter) {
+  const out = { drafted: 0, declined: 0, errors: [] as string[] };
+  if (!s.originals_per_day || !SECRETS.openai()) return out;
+  const since = new Date(Date.now() - 86_400_000).toISOString();
+  const recent: Json[] = await must(db.from("tbb_drafts").select("created_at").eq("kind", "original").gte("created_at", since)
+    .not("status", "in", "(failed)"));
+  const now = new Date();
+  if (!core.originalDue(s.originals_per_day, recent.map((r) => r.created_at), now)) return out;
+  const pool = core.pickOriginalSources(await recentTweets(1), s.account, now, new Set(), 40);
+  if (!pool.length) return out;
+  const used: Json[] = await must(db.from("tbb_drafts").select("source_tweet_id").in("source_tweet_id", pool.map((r) => r.id)));
+  const taken = new Set(used.map((d) => d.source_tweet_id));
+  const sources = pool.filter((r) => !taken.has(r.id)).slice(0, 5);
+  if (!sources.length) return out;
+  try {
+    const { system, user } = core.originalPrompt(sources, s.voice, s.account);
+    const res = await ai.draft(s.openai_model, system, user);
+    const src = sources[core.sourceIndexFromAngle(res.options[0]?.angle ?? "", sources.length)];
+    const base = {
+      kind: "original", source_tweet_id: src.id, source_url: src.url, source_author: src.author, source_text: src.text,
+      source_metrics: { likes: src.likes, retweets: src.retweets, replies: src.replies, quotes: src.quotes, views: src.views, followers: src.author_followers, created_at: src.created_at },
+      options: res.options.map((o) => ({ ...o, angle: o.angle.replace(/^\s*\d+\s*[:.]\s*/, "") })),
+      topic: res.topic,
+    };
+    if (!res.options.length) {
+      out.declined++;
+      await db.from("tbb_drafts").insert({ ...base, status: "skipped", decided_by: "auto", error: "Model declined: nothing safe or worth explaining" });
+      return out;
+    }
+    const autoAt = new Date(Date.now() + s.approval_window_minutes * 60_000).toISOString();
+    const { error } = await db.from("tbb_drafts").insert({ ...base, status: "pending", auto_post_at: autoAt });
+    if (!error) out.drafted++;
+  } catch (e) {
+    out.errors.push(`original: ${(e as Error).message}`.slice(0, 300));
+  }
   return out;
 }
 
@@ -378,7 +417,7 @@ async function postOne(s: Json, x: GetXAPI, draftId?: string): Promise<Json> {
   try {
     const res = await x.createTweet({
       authToken: SECRETS.xAuth(), text,
-      quoteUrl: draft.kind === "reply" ? null : draft.source_url,
+      quoteUrl: draft.kind === "reply" || draft.kind === "original" ? null : draft.source_url,
       replyTo: draft.kind === "reply" ? draft.source_tweet_id : null,
       ct0: env("TWITTER_CT0") || undefined, proxy: env("TWITTER_PROXY") || undefined,
     });
@@ -451,6 +490,8 @@ async function cycle(force: boolean): Promise<Json> {
     const report = await makeReport(s);
     out.draft = await draftNew(s, ai, report);
     await logRun("draft", out.draft);
+    out.original = await draftOriginal(s, ai);
+    if (out.original.drafted || out.original.declined || out.original.errors.length) await logRun("original", out.original);
     out.campaigns = await runCampaigns(s, x, ai);
     if (out.campaigns.drafted || out.campaigns.errors.length) await logRun("campaign", out.campaigns);
     // A fresh draft with a zero approval window can go straight out.

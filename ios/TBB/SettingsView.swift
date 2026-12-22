@@ -116,6 +116,10 @@ struct SettingsView: View {
             RowDivider()
             StepperRow(title: "\(s.wrappedValue.draftsPerCycle) new drafts per scan", subtitle: nil, value: s.draftsPerCycle, range: 0...10)
             RowDivider()
+            StepperRow(title: (s.wrappedValue.originalsPerDay ?? 0) == 0 ? "No own posts" : "\(s.wrappedValue.originalsPerDay ?? 0) own posts a day",
+                       subtitle: "overseas news explained for Japanese fans",
+                       value: Binding(get: { s.wrappedValue.originalsPerDay ?? 0 }, set: { s.wrappedValue.originalsPerDay = $0 }), range: 0...24)
+            RowDivider()
             StepperRow(title: "Look inside \(s.wrappedValue.quoteDives) hot posts", subtitle: "reads their quote tweets", value: s.quoteDives, range: 0...10)
             RowDivider()
             StepperRow(title: "\(s.wrappedValue.dailyCallBudget) API calls a day", subtitle: "about $0.001 each",

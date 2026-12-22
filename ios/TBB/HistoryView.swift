@@ -69,12 +69,13 @@ struct HistoryRow: View {
                 Chip(text: draft.status.label, color: draft.status.color)
                 if draft.decidedBy == "auto", draft.status == .posted { Chip(text: "Auto", color: Theme.muted) }
                 if draft.isReply { Chip(text: "Reply", color: Theme.muted) }
+                if draft.isOriginal { Chip(text: "Own post", color: Theme.amber) }
                 Spacer()
                 Text(Fmt.age(draft.postedAt ?? draft.createdAt)).font(.system(size: 14)).foregroundStyle(Theme.muted)
             }
             Text(draft.effectiveText).font(.system(size: 17)).foregroundStyle(Theme.text)
             if let a = draft.sourceAuthor {
-                Text("\(draft.isReply ? "Replying to" : "Quoting") @\(a): \(draft.sourceText ?? "")")
+                Text("\(draft.isReply ? "Replying to" : draft.isOriginal ? "Based on" : "Quoting") @\(a): \(draft.sourceText ?? "")")
                     .font(.system(size: 14)).foregroundStyle(Theme.muted).lineLimit(2)
             }
             if let p = draft.performance {
