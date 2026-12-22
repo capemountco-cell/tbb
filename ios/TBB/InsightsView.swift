@@ -23,7 +23,7 @@ struct InsightsView: View {
             }
         }
         .sheet(item: $sheet) { d in
-            if let r = model.report { DetailSheet(detail: d, report: r) }
+            DetailSheet(detail: d, report: model.report)
         }
     }
 
@@ -145,10 +145,20 @@ struct TopicsCard: View {
 struct DetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     let detail: InsightsView.Detail
-    let report: Report
+    let report: Report?
 
     var body: some View {
         SheetScreen(title: detail.rawValue, onClose: { dismiss() }, bottom: { EmptyView() }) {
+            if let report {
+                list(report)
+            } else {
+                Text("Nothing here yet. Pull down on Insights to refresh.").font(.system(size: 16)).foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    @ViewBuilder private func list(_ report: Report) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             switch detail {
             case .rising:
                 Text("Fresh posts climbing fastest. The bot writes posts for these first.")

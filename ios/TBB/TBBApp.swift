@@ -64,17 +64,21 @@ struct MainTabs: View {
     @State private var tab: AppTab = .queue
 
     var body: some View {
-        ZStack {
-            switch tab {
-            case .queue: QueueView()
-            case .campaigns: CampaignsView()
-            case .posted: HistoryView()
-            case .insights: InsightsView()
-            case .settings: SettingsView()
+        // A plain column, so each screen (and its pinned buttons) ends above the tab bar.
+        VStack(spacing: 0) {
+            ZStack {
+                switch tab {
+                case .queue: QueueView()
+                case .campaigns: CampaignsView()
+                case .posted: HistoryView()
+                case .insights: InsightsView()
+                case .settings: SettingsView()
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TabBar(tab: $tab, badge: model.state?.queue.count ?? 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) { TabBar(tab: $tab, badge: model.state?.queue.count ?? 0) }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 }
 
@@ -99,7 +103,7 @@ struct TabBar: View {
                                         .padding(.horizontal, 5)
                                         .frame(minWidth: 18, minHeight: 18)
                                         .background(Theme.amber, in: Capsule())
-                                        .offset(x: 12, y: -8)
+                                        .offset(x: 14, y: -6)
                                 }
                             }
                         Text(t.rawValue).font(.system(size: 12, weight: tab == t ? .semibold : .regular))
@@ -114,7 +118,7 @@ struct TabBar: View {
             }
         }
         .padding(.horizontal, 6)
-        .padding(.top, 4)
+        .padding(.top, 8)
         .background(Theme.bg.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
     }
@@ -133,15 +137,22 @@ struct Screen<Content: View, Trailing: View, Bottom: View>: View {
 
     var body: some View {
         NavigationStack {
-            scroll
-                .toolbar(.hidden, for: .navigationBar)
-                .keyboardDismissable()
+            // Top bar, scrolling content, pinned actions: stacked, never overlapping.
+            VStack(spacing: 0) {
+                TopBar(trailing: trailing)
+                scroll.frame(maxWidth: .infinity, maxHeight: .infinity)
+                bottom()
+            }
+            .background(Theme.bg.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .keyboardDismissable()
         }
     }
 
     private var scroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, Theme.side)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
@@ -149,11 +160,6 @@ struct Screen<Content: View, Trailing: View, Bottom: View>: View {
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { if refreshable { await model.refresh() } }
-        .background(Theme.bg.ignoresSafeArea())
-        .safeAreaInset(edge: .top, spacing: 0) { TopBar(trailing: trailing) }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            bottom()
-        }
     }
 }
 
@@ -171,10 +177,11 @@ struct BottomBar<Content: View>: View {
             .padding(.horizontal, Theme.side)
             .padding(.top, 10)
             .padding(.bottom, 12)
-            .background(
-                LinearGradient(colors: [.black.opacity(0), .black, .black], startPoint: .top, endPoint: .bottom)
-                    .padding(.top, -24)
-            )
+            .background(Theme.bg)
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 24).offset(y: -24).allowsHitTesting(false)
+            }
     }
 }
 

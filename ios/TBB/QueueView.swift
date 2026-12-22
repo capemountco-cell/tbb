@@ -412,40 +412,50 @@ struct SheetScreen<Content: View, Bottom: View>: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) { content() }
-                    .padding(.horizontal, Theme.side)
-                    .padding(.top, 8)
-                    .padding(.bottom, 24)
-            }
-            .scrollIndicators(.hidden)
-            .scrollDismissesKeyboard(.interactively)
-            .background(Theme.bg.ignoresSafeArea())
-            .safeAreaInset(edge: .top, spacing: 0) {
-                ZStack {
-                    Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
-                    HStack {
-                        Button(action: onClose) {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(Theme.text)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Back")
-                        Spacer()
-                    }
+            // A plain column: header, scrolling content, pinned actions. Each part gets its own space.
+            VStack(spacing: 0) {
+                header
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) { content() }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Theme.side)
+                        .padding(.top, 8)
+                        .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 56)
-                .background(Theme.bg)
+                .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                bottom()
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottom() }
+            .background(Theme.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .keyboardDismissable()
         }
         .presentationBackground(Theme.bg)
+    }
+
+    private var header: some View {
+        ZStack {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .padding(.horizontal, 56)
+            HStack {
+                Button(action: onClose) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 56)
     }
 }
 
