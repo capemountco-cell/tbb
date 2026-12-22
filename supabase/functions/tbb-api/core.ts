@@ -293,7 +293,7 @@ export interface DraftOption { text: string; angle: string }
 export function draftPrompt(source: TweetRow, report: Report | null, voice: string, account: string, options = 3) {
   const lines: string[] = [];
   lines.push(`You write quote tweets for the X account @${account || "me"}.`);
-  lines.push(`Goal: maximise likes, reposts and replies on the quote tweet while staying credible.`);
+  lines.push(`Goal: a quote tweet that outperforms the post it quotes: replies, reposts, quotes and bookmarks as well as likes, and makes readers open the profile and follow. Stay credible.`);
   lines.push("");
   lines.push("Rules:");
   lines.push(`- Each option must be at most 260 characters (Japanese, Chinese or Korean: at most 130, since X counts those double). No hashtags. No links. Do not @mention anyone.`);
@@ -316,6 +316,12 @@ export function draftPrompt(source: TweetRow, report: Report | null, voice: stri
       lines.push("Quote tweets that performed best recently (score = engagement relative to follower count):");
       for (const q of best) lines.push(`- [score ${q.score}] ${oneLine(q.text, 220)}`);
     }
+    const beat = report.winners.slice(0, 6);
+    if (beat.length) {
+      lines.push("");
+      lines.push("Quote tweets that got more engagement than the post they quoted (learn what made them win):");
+      for (const w of beat) lines.push(`- [${w.ratio}x the original] ${oneLine(w.quote.text, 200)}  (quoting: ${oneLine(w.original.text, 80)})`);
+    }
     const tips: string[] = [];
     for (const p of report.patterns) {
       const top = p.values[0], low = p.values[p.values.length - 1];
@@ -335,7 +341,7 @@ export function draftPrompt(source: TweetRow, report: Report | null, voice: stri
   const system = lines.join("\n");
   const user = [
     `Post to quote, by @${source.author} (${source.author_followers ?? "?"} followers),`,
-    `${source.likes ?? 0} likes, ${source.retweets ?? 0} reposts, ${source.quotes ?? 0} quotes so far:`,
+    `${source.likes ?? 0} likes, ${source.retweets ?? 0} reposts, ${source.quotes ?? 0} quotes so far${source.lang ? `, language: ${source.lang}` : ""}:`,
     "",
     source.text ?? "",
   ].join("\n");
