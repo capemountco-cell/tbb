@@ -17,7 +17,8 @@ struct InsightsView: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Eyebrow(text: "Insights")
-                    Headline(lead: "Nothing yet.", tail: "Insights appear after the first scan.")
+                    Text("Nothing yet. Insights appear after the first scan.")
+                        .font(.system(size: 16)).foregroundStyle(Theme.muted)
                 }
                 .padding(.top, 6)
             }
@@ -32,11 +33,6 @@ struct InsightsView: View {
     @ViewBuilder private func content(_ r: Report) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Eyebrow(text: "Insights · last \(r.windowDays) days")
-            if let best = topics.first, best.posts >= 1 {
-                Headline(lead: "\(best.topic) is your lane", tail: "so far.")
-            } else {
-                Headline(lead: "Finding your lane.", tail: "Every post you make teaches it.")
-            }
         }
         .padding(.top, 6)
 

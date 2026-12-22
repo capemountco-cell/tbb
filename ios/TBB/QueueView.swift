@@ -58,14 +58,10 @@ struct QueueView: View {
         if let s = model.state {
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow(text: "\(queue.count) waiting · \(s.status.postsToday) of \(s.settings.maxPostsPerDay) posted today" + (s.settings.paused ? " · paused" : ""))
-                TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                    let h = headline(s, now: ctx.date)
-                    Headline(lead: h.0, tail: h.1)
-                }
             }
             .padding(.top, 6)
         } else {
-            Headline(lead: "Loading", tail: "your queue.")
+            Eyebrow(text: "Loading")
         }
     }
 

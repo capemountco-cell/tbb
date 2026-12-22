@@ -37,7 +37,6 @@ struct SettingsView: View {
         }) {
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow(text: account.isEmpty ? "Account fills in after the first post" : "Posting as @\(account)")
-                Headline(lead: "Settings")
             }
             .padding(.top, 6)
             if let binding = Binding($draft) {

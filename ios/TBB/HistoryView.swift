@@ -23,7 +23,6 @@ struct HistoryView: View {
         Screen(trailing: { EmptyView() }) {
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow(text: "Posted · \(postedToday) in the last 24 hours")
-                Headline(lead: "What went out", tail: "and how it's doing.")
             }
             .padding(.top, 6)
             FilterPicker(filter: $filter)
