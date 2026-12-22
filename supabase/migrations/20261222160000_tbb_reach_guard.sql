@@ -5,7 +5,7 @@ create or replace function public.tbb_reach_guard() returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   recent_n int; recent_med numeric; base_n int; base_med numeric;
-  s record; already int; out jsonb;
+  s record; already int; out jsonb; followers int;
 begin
   -- Posts 2 to 8 hours old have had time to collect views.
   select count(*), percentile_cont(0.5) within group (order by coalesce(t.views, 0))
@@ -18,7 +18,8 @@ begin
   from tbb_drafts d join tbb_tweets t on t.id = d.posted_tweet_id
   where d.status = 'posted' and d.posted_at between now() - interval '32 hours' and now() - interval '8 hours';
 
-  out := jsonb_build_object('recent_posts', recent_n, 'recent_median_views', recent_med,
+  select author_followers into followers from tbb_tweets where source = 'own' order by last_seen desc limit 1;
+  out := jsonb_build_object('followers', followers, 'recent_posts', recent_n, 'recent_median_views', recent_med,
                             'baseline_posts', base_n, 'baseline_median_views', base_med);
 
   if recent_n >= 6 and base_n >= 6 and base_med >= 4 and recent_med <= greatest(1, base_med * 0.2) then
