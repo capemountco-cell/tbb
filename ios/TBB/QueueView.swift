@@ -407,6 +407,7 @@ struct ComposeView: View {
 struct SheetScreen<Content: View, Bottom: View>: View {
     var title: String
     var onClose: () -> Void
+    var trailing: AnyView? = nil
     @ViewBuilder var bottom: () -> Bottom
     @ViewBuilder var content: () -> Content
 
@@ -452,6 +453,7 @@ struct SheetScreen<Content: View, Bottom: View>: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
                 Spacer()
+                if let trailing { trailing }
             }
         }
         .padding(.horizontal, 12)

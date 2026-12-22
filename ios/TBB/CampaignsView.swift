@@ -31,7 +31,7 @@ struct CampaignsView: View {
         .sheet(item: $editing) { target in
             switch target {
             case .new: CampaignEditor(campaign: nil)
-            case .existing(let c): CampaignEditor(campaign: c)
+            case .existing(let c): CampaignDetail(campaignID: c.id)
             }
         }
     }
@@ -60,7 +60,7 @@ struct CampaignCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Edit campaign \(campaign.keyword)")
+                .accessibilityLabel("Open campaign \(campaign.keyword)")
                 GlassToggle(isOn: Binding(
                     get: { campaign.enabled },
                     set: { on in Task { await model.setCampaign(campaign, enabled: on) } }
@@ -225,5 +225,134 @@ struct ModePicker: View {
         .padding(4)
         .background(Theme.glass, in: RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous).strokeBorder(Theme.hairline))
+    }
+}
+
+/// Tapping a campaign: the posts it found and what it wrote for each, newest first.
+/// Waiting drafts can be posted or skipped right here. Edit sits top right.
+struct CampaignDetail: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let campaignID: String
+    @State private var editing = false
+
+    private var campaign: Campaign? { model.campaigns.first { $0.id == campaignID } }
+    private var waiting: [Draft] {
+        (model.state?.queue ?? []).filter { $0.campaignId == campaignID }.sorted { $0.createdAt > $1.createdAt }
+    }
+    private var done: [Draft] {
+        (model.state?.history ?? []).filter { $0.campaignId == campaignID }.sorted { ($0.postedAt ?? $0.createdAt) > ($1.postedAt ?? $1.createdAt) }
+    }
+
+    var body: some View {
+        SheetScreen(title: campaign.map { "“\($0.keyword)”" } ?? "Campaign", onClose: { dismiss() },
+                    trailing: AnyView(
+                        Button { editing = true } label: {
+                            Text("Edit")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 44)
+                                .background(Theme.glass, in: Capsule())
+                                .overlay(Capsule().strokeBorder(Theme.stroke))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(campaign == nil)
+                    ),
+                    bottom: { EmptyView() }) {
+            if let c = campaign {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(c.shortURL).font(.system(size: 15)).foregroundStyle(Theme.muted).lineLimit(1)
+                        HStack(spacing: 8) {
+                            Chip(text: c.mode == .quote ? "Quote tweets" : "Replies")
+                            Chip(text: c.enabled ? "\(c.postedToday ?? 0) of \(c.perDay) today" : "Paused",
+                                 color: c.enabled ? Theme.amber : Theme.muted)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    GlassToggle(isOn: Binding(get: { c.enabled }, set: { on in Task { await model.setCampaign(c, enabled: on) } }),
+                                label: "Campaign on")
+                }
+                .glass()
+
+                if waiting.isEmpty && done.isEmpty {
+                    Text(c.enabled ? "No matches yet. The bot looks for new posts about \(c.keyword) about every 30 minutes." : "Turn it on to start finding posts.")
+                        .font(.system(size: 16)).foregroundStyle(Theme.muted)
+                        .glass()
+                }
+                if !waiting.isEmpty {
+                    SectionLabel(text: "Waiting · \(waiting.count)")
+                    ForEach(waiting) { d in WaitingRow(draft: d) }
+                }
+                if !done.isEmpty {
+                    SectionLabel(text: "Posted and skipped")
+                    ForEach(done) { HistoryRow(draft: $0) }
+                }
+            } else {
+                Text("This campaign was deleted.").font(.system(size: 16)).foregroundStyle(Theme.muted)
+            }
+        }
+        .sheet(isPresented: $editing) {
+            if let c = campaign { CampaignEditor(campaign: c) }
+        }
+        .onChange(of: campaign == nil) { _, gone in if gone { dismiss() } }
+    }
+}
+
+/// A campaign draft still waiting: the post it answers, what goes out, and Skip / Post now.
+struct WaitingRow: View {
+    @EnvironmentObject var model: AppModel
+    let draft: Draft
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text("@\(draft.sourceAuthor ?? "unknown")").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text("· \(Fmt.age(draft.createdAt))").font(.system(size: 15)).foregroundStyle(Theme.muted)
+                Spacer(minLength: 0)
+                if let u = draft.sourceUrl.flatMap(URL.init(string:)) {
+                    Link(destination: u) {
+                        Image(systemName: "arrow.up.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.muted)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Open the original post on X")
+                }
+            }
+            .padding(.trailing, -10)
+            Text(draft.sourceText ?? "").font(.system(size: 15)).foregroundStyle(Color.white.opacity(0.7)).lineLimit(4)
+            Text(draft.effectiveText)
+                .font(.system(size: 17)).foregroundStyle(Theme.text)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(RoundedRectangle(cornerRadius: Theme.smallRadius, style: .continuous).strokeBorder(Theme.stroke))
+            if !draft.isReply, model.state?.settings.autoPost == true, let at = draft.autoPostAt {
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    Label(at <= ctx.date ? "Auto-posting at the next free slot" : "Auto-posts in \(Fmt.countdown(to: at, now: ctx.date))",
+                          systemImage: "clock")
+                        .monospacedDigit()
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.amber)
+                }
+            }
+            HStack(spacing: 10) {
+                Button("Skip") { Task { await model.skip(draft) } }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(busy)
+                Button {
+                    busy = true
+                    Task {
+                        await model.post(draft, index: draft.chosenIndex, text: draft.effectiveText)
+                        busy = false
+                    }
+                } label: {
+                    if busy { ProgressView().tint(.black) } else { Text(draft.isReply ? "Post reply" : "Post now") }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(busy || draft.status == .posting)
+            }
+        }
+        .glass()
     }
 }
