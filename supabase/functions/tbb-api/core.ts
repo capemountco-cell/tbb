@@ -296,8 +296,8 @@ export function draftPrompt(source: TweetRow, report: Report | null, voice: stri
   lines.push(`Goal: maximise likes, reposts and replies on the quote tweet while staying credible.`);
   lines.push("");
   lines.push("Rules:");
-  lines.push(`- Each option must be at most 260 characters. No hashtags. No links. Do not @mention anyone.`);
-  lines.push("- Write in the same language as the post being quoted.");
+  lines.push(`- Each option must be at most 260 characters (Japanese, Chinese or Korean: at most 130, since X counts those double). No hashtags. No links. Do not @mention anyone.`);
+  lines.push("- Write in the same language as the post being quoted, unless the voice notes below name a language to always write in.");
   lines.push("- Add something: a sharp take, a useful fact you are sure of, a contrarian angle, a punchline, or a question that invites replies. Never just restate the post.");
   lines.push("- Never use dashes as punctuation (no em dash, en dash or spaced hyphen). Use a comma or a full stop instead; dashes read as AI-written.");
   lines.push("- Never invent facts, numbers, quotes or events. No insults, harassment, slurs, or claims about private individuals.");
