@@ -22,20 +22,8 @@ struct CampaignsView: View {
                 .buttonStyle(PrimaryButtonStyle())
             }
         }) {
-            VStack(alignment: .leading, spacing: 8) {
-                Eyebrow(text: "Campaigns · \(model.campaigns.count)")
-                Headline(lead: "Find the talk.", tail: "Join it with your link.")
-            }
-            .padding(.top, 6)
-            if model.campaigns.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Give the bot a keyword and a link. It looks for fresh posts that mention the keyword and writes a different post about your link for each one.")
-                        .font(.system(size: 16)).foregroundStyle(Theme.muted)
-                    Text("Quote tweets post on their own like your other drafts. Replies always wait for your tap.")
-                        .font(.system(size: 14)).foregroundStyle(Theme.faint)
-                }
-                .glass()
-            }
+            Eyebrow(text: "Campaigns · \(model.campaigns.count)")
+                .padding(.top, 6)
             ForEach(model.campaigns) { c in
                 CampaignCard(campaign: c) { editing = .existing(c) }
             }
