@@ -181,3 +181,25 @@ Deno.test("topicStats ranks by average likes; parseTopic maps unknown to Other",
   assertEquals(core.parseTopic(JSON.stringify({ topic: "Knitting", options: [] })), "Other");
   assertEquals(core.parseTopic("nope"), null);
 });
+
+Deno.test("accountStats: sums views by day, tracks followers and picks the next goal", () => {
+  const now = new Date("2026-12-22T12:00:00Z");
+  const s = core.accountStats(
+    [
+      { posted_at: "2026-12-22T01:00:00Z", views: 100, likes: 2, retweets: 1, replies: 0, quotes: 0 },
+      { posted_at: "2026-12-21T05:00:00Z", views: 50, likes: 1, retweets: 0, replies: 1, quotes: 1 },
+      { posted_at: "2026-10-01T05:00:00Z", views: 9999, likes: 0, retweets: 0, replies: 0, quotes: 0 },
+    ],
+    [{ ts: "2026-12-10T00:00:00Z", followers: 1 }, { ts: "2026-12-22T11:00:00Z", followers: 3 }],
+    now,
+  );
+  assertEquals(s.views_30d, 150);
+  assertEquals(s.views_today, 100);
+  assertEquals(s.posts_30d, 2);
+  assertEquals(s.engagements_30d, 6);
+  assertEquals(s.followers, 3);
+  assertEquals(s.followers_7d_ago, 1);
+  assertEquals(s.goal_followers, 50);
+  assertEquals(s.days.length, 30);
+  assertEquals(s.days[29].day, "2026-12-22");
+});

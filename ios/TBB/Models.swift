@@ -268,6 +268,36 @@ struct Report: Codable, Equatable {
     var candidates: [TweetLite]
     var own: [TweetLite]
     var topics: [TopicStat]?
+    var account: AccountStats?
+}
+
+/// The account's own numbers, counted by the bot (X hides analytics below 50 followers).
+struct AccountStats: Codable, Equatable {
+    var views30d: Int
+    var viewsToday: Int
+    var posts30d: Int
+    var engagements30d: Int
+    var followers: Int?
+    var followers7dAgo: Int?
+    var goalViews: Int
+    var goalFollowers: Int
+    var days: [DayStat]
+
+    var viewsProgress: Double { goalViews > 0 ? min(Double(views30d) / Double(goalViews), 1) : 0 }
+    var followersProgress: Double { goalFollowers > 0 ? min(Double(followers ?? 0) / Double(goalFollowers), 1) : 0 }
+    var followersGained: Int? {
+        guard let f = followers, let old = followers7dAgo else { return nil }
+        return f - old
+    }
+}
+
+struct DayStat: Codable, Equatable, Identifiable {
+    var day: String
+    var posts: Int
+    var views: Int
+    var likes: Int
+    var engagements: Int
+    var id: String { day }
 }
 
 /// How the account's own posts do, grouped by the topic of what they quoted.

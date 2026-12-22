@@ -109,6 +109,17 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(r.topics?.first?.avgLikes, 41)
     }
 
+    func testAccountStats() throws {
+        let r = try JSONDecoder.api.decode(Report.self, from: Data(Fixtures.report.utf8))
+        let a = try XCTUnwrap(r.account)
+        XCTAssertEqual(a.views30d, 125_000)
+        XCTAssertEqual(a.followers7dAgo, 1)
+        XCTAssertEqual(a.followersGained, 2)
+        XCTAssertEqual(a.viewsProgress, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(a.followersProgress, 0.06, accuracy: 0.0001)
+        XCTAssertEqual(a.days.last?.views, 4200)
+    }
+
     func testStateWithoutCampaignsStillDecodes() throws {
         var obj = try JSONSerialization.jsonObject(with: Data(Fixtures.state.utf8)) as! [String: Any]
         obj.removeValue(forKey: "campaigns")
@@ -375,6 +386,8 @@ enum Fixtures {
      "winners_total":1,"pairs_total":2,
      "patterns":[{"feature":"Asks a question","values":[{"value":"Yes","count":6,"median":9.1},{"value":"No","count":5,"median":3.2}]}],
      "candidates":[{"id":"1","url":null,"author":"big","text":"orig","created_at":"2026-12-21T17:00:00.000Z","likes":300,"retweets":1,"replies":2,"quotes":5,"views":1000,"score":1,"per_hour":120.5,"age_hours":2,"kind":"post"}],
-     "own":[],"topics":[{"topic":"Film & TV","posts":4,"avg_likes":41,"avg_engagement":50.5}]}
+     "own":[],"topics":[{"topic":"Film & TV","posts":4,"avg_likes":41,"avg_engagement":50.5}],
+     "account":{"views_30d":125000,"views_today":4200,"posts_30d":300,"engagements_30d":900,"followers":3,"followers_7d_ago":1,
+                "goal_views":500000,"goal_followers":50,"days":[{"day":"2026-12-21","posts":40,"views":3000,"likes":12,"engagements":20},{"day":"2026-12-22","posts":46,"views":4200,"likes":9,"engagements":15}]}}
     """
 }

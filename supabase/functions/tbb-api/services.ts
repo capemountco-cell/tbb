@@ -103,8 +103,8 @@ export class GetXAPI {
   quotes(id: string, product = "Top") {
     return this.page("/twitter/tweet/quotes", { id, product });
   }
-  userTweets(userName: string) {
-    return this.page("/twitter/user/tweets", { userName });
+  userTweets(userName: string, maxPages = 1) {
+    return this.page("/twitter/user/tweets", { userName }, maxPages);
   }
 
   /** One tweet by id, or null. */

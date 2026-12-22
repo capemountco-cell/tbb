@@ -126,7 +126,11 @@ async function collect(s: Json, x: GetXAPI) {
     jobs.push(run(`search ${q} (latest)`, () => x.search(q, "Latest"), `query:${q}`));
   }
   for (const a of s.watch_accounts as string[]) jobs.push(run(`@${a}`, () => x.userTweets(a), `account:${a}`));
-  if (s.account) jobs.push(run("own timeline", () => x.userTweets(s.account), "own"));
+  // Our own posts: views keep climbing for a day or two, so re-read further back every 3 hours.
+  if (s.account) {
+    const deep = new Date().getUTCHours() % 3 === 0 && new Date().getUTCMinutes() < 30;
+    jobs.push(run("own timeline", () => x.userTweets(s.account, deep ? 8 : 2), "own"));
+  }
   await Promise.all(jobs);
 
   if (s.quote_dives > 0 && !stats.budget_stopped) {
@@ -288,6 +292,25 @@ async function topicReport(): Promise<core.TopicStat[]> {
   const perf: Json[] = await must(db.from("tbb_tweets").select("id,likes,retweets,replies,quotes").in("id", posts.map((p) => p.posted_tweet_id)));
   const byId = new Map(perf.map((p) => [p.id, p]));
   return core.topicStats(posts.map((p) => ({ topic: p.topic, ...(byId.get(p.posted_tweet_id) ?? { likes: 0, retweets: 0, replies: 0, quotes: 0 }) })));
+}
+
+async function accountReport(): Promise<core.AccountStats> {
+  const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  const posts: Json[] = await must(db.from("tbb_drafts").select("posted_at,posted_tweet_id").eq("status", "posted").gte("posted_at", since).not("posted_tweet_id", "is", null));
+  const ids = posts.map((p) => p.posted_tweet_id);
+  const perf: Json[] = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    perf.push(...await must(db.from("tbb_tweets").select("id,views,likes,retweets,replies,quotes").in("id", ids.slice(i, i + 200))));
+  }
+  const byId = new Map(perf.map((p) => [p.id, p]));
+  const runs: Json[] = await must(db.from("tbb_runs").select("ts,summary").eq("kind", "reach").gte("ts", since).order("ts"));
+  const own: Json = await must(db.from("tbb_tweets").select("author_followers,last_seen").eq("source", "own").order("last_seen", { ascending: false }).limit(1).maybeSingle());
+  const followers = runs.map((r) => ({ ts: r.ts, followers: r.summary?.followers ?? null }));
+  if (own) followers.push({ ts: own.last_seen, followers: own.author_followers });
+  return core.accountStats(
+    posts.map((p) => ({ posted_at: p.posted_at, ...(byId.get(p.posted_tweet_id) ?? { views: 0, likes: 0, retweets: 0, replies: 0, quotes: 0 }) })),
+    followers, new Date(),
+  );
 }
 
 // ---- posting ---------------------------------------------------------------
@@ -523,7 +546,7 @@ async function handle(req: Request): Promise<Response> {
 
   if (path === "/report" && m === "GET") {
     const r = await latestReport() ?? core.buildReport(await recentTweets(7), (await getSettings()).account, new Date());
-    return json({ ...r, topics: await topicReport() });
+    return json({ ...r, topics: await topicReport(), account: await accountReport() });
   }
 
   if (path === "/settings" && m === "PUT") {

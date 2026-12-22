@@ -36,6 +36,8 @@ struct InsightsView: View {
         }
         .padding(.top, 6)
 
+        if let a = r.account { AccountCard(stats: a) }
+
         TopicsCard(topics: topics)
 
         HStack(spacing: 10) {
@@ -248,5 +250,89 @@ struct TweetCard: View {
             .padding(.bottom, -8)
         }
         .glass()
+    }
+}
+
+/// Your account against the goals: views in the last 30 days, followers, and a bar per day.
+struct AccountCard: View {
+    let stats: AccountStats
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            GoalRow(value: Fmt.compact(stats.views30d), label: "views in 30 days",
+                    goal: "goal \(Fmt.compact(stats.goalViews))", progress: stats.viewsProgress)
+            GoalRow(value: stats.followers.map(String.init) ?? "–", label: "followers",
+                    goal: "goal \(stats.goalFollowers)", progress: stats.followersProgress)
+            HStack(spacing: 16) {
+                small(Fmt.compact(stats.viewsToday), "views today")
+                small(Fmt.compact(stats.engagements30d), "engagements")
+                if let g = stats.followersGained { small((g >= 0 ? "+" : "") + "\(g)", "followers this week") }
+            }
+            DayBars(days: Array(stats.days.suffix(14)))
+            Text("Counted from the bot's posts: views and engagement on what it posted each day. X shows full analytics after 50 followers.")
+                .font(.system(size: 13)).foregroundStyle(Theme.faint)
+        }
+        .glass()
+    }
+
+    private func small(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.system(size: 17, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.text)
+            Text(label).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct GoalRow: View {
+    let value: String
+    let label: String
+    let goal: String
+    let progress: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(value).font(.system(size: 30, weight: .bold).monospacedDigit()).foregroundStyle(Theme.text)
+                Text(label).font(.system(size: 15)).foregroundStyle(Theme.muted)
+                Spacer(minLength: 8)
+                Text(goal).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.amber)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.hairline)
+                    Capsule().fill(Theme.amber).frame(width: max(geo.size.width * progress, progress > 0 ? 6 : 0))
+                }
+            }
+            .frame(height: 6)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue("\(Int(progress * 100)) percent of the goal")
+    }
+}
+
+/// Views per day for the last two weeks; today is the last bar.
+struct DayBars: View {
+    let days: [DayStat]
+
+    var body: some View {
+        let top = max(days.map(\.views).max() ?? 0, 1)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(days) { d in
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(d.id == days.last?.id ? Theme.amber : Color.white.opacity(0.35))
+                        .frame(height: max(CGFloat(d.views) / CGFloat(top) * 56, d.views > 0 ? 3 : 1))
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel("\(d.day): \(d.views) views")
+                }
+            }
+            .frame(height: 56, alignment: .bottom)
+            HStack {
+                Text("14 days ago").font(.system(size: 11)).foregroundStyle(Theme.faint)
+                Spacer()
+                Text("today").font(.system(size: 11)).foregroundStyle(Theme.faint)
+            }
+        }
     }
 }

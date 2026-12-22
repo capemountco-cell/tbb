@@ -562,3 +562,54 @@ export function campaignPrompt(source: TweetRow, c: Pick<Campaign, "keyword" | "
   ].join("\n");
   return { system: lines.join("\n"), user };
 }
+
+// ---- account analytics: X hides them below 50 followers, so count our own ----------
+export interface DayStat { day: string; posts: number; views: number; likes: number; engagements: number }
+export interface AccountStats {
+  views_30d: number; views_today: number; posts_30d: number; engagements_30d: number;
+  followers: number | null; followers_7d_ago: number | null;
+  goal_views: number; goal_followers: number;
+  days: DayStat[];
+}
+
+/** Views and engagement on our own posts, by UTC day, plus the follower trend and the next goals. */
+export function accountStats(
+  posts: { posted_at: string; views: number | null; likes: number | null; retweets: number | null; replies: number | null; quotes: number | null }[],
+  followers: { ts: string; followers: number | null }[],
+  now: Date,
+  days = 30,
+): AccountStats {
+  const dayKey = (t: string | Date) => new Date(t).toISOString().slice(0, 10);
+  const since = now.getTime() - days * 86_400_000;
+  const byDay = new Map<string, DayStat>();
+  for (let i = days - 1; i >= 0; i--) {
+    const k = dayKey(new Date(now.getTime() - i * 86_400_000));
+    byDay.set(k, { day: k, posts: 0, views: 0, likes: 0, engagements: 0 });
+  }
+  for (const p of posts) {
+    if (Date.parse(p.posted_at) < since) continue;
+    const d = byDay.get(dayKey(p.posted_at));
+    if (!d) continue;
+    d.posts++;
+    d.views += p.views ?? 0;
+    d.likes += p.likes ?? 0;
+    d.engagements += (p.likes ?? 0) + (p.retweets ?? 0) + (p.replies ?? 0) + (p.quotes ?? 0);
+  }
+  const list = [...byDay.values()];
+  const sum = (f: (d: DayStat) => number) => list.reduce((a, d) => a + f(d), 0);
+  const series = followers.filter((f) => f.followers !== null).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  const latest = series.length ? series[series.length - 1].followers : null;
+  const weekAgo = now.getTime() - 7 * 86_400_000;
+  const old = series.filter((f) => Date.parse(f.ts) <= weekAgo).pop() ?? series[0];
+  return {
+    views_30d: sum((d) => d.views),
+    views_today: byDay.get(dayKey(now))?.views ?? 0,
+    posts_30d: sum((d) => d.posts),
+    engagements_30d: sum((d) => d.engagements),
+    followers: latest,
+    followers_7d_ago: old ? old.followers : null,
+    goal_views: 500_000,
+    goal_followers: (latest ?? 0) < 50 ? 50 : 500,
+    days: list,
+  };
+}
