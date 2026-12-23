@@ -1,1 +1,10 @@
 node_modules/
+.env
+.DS_Store
+ios/TBB.xcodeproj/
+ios/build/
+ios/Payload/
+ios/*.ipa
+ios/test.log
+dist/
+ipa/
