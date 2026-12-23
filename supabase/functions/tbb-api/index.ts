@@ -205,8 +205,7 @@ async function draftOriginal(s: Json, ai: OpenAIDrafter) {
   const out = { drafted: 0, declined: 0, errors: [] as string[] };
   if (!s.originals_per_day || !SECRETS.openai()) return out;
   const since = new Date(Date.now() - 86_400_000).toISOString();
-  const recent: Json[] = await must(db.from("tbb_drafts").select("created_at").eq("kind", "original").gte("created_at", since)
-    .not("status", "in", "(failed)"));
+  const recent: Json[] = await must(db.from("tbb_drafts").select("created_at").eq("kind", "original").gte("created_at", since));
   const now = new Date();
   if (!core.originalDue(s.originals_per_day, recent.map((r) => r.created_at), now)) return out;
   const pool = core.pickOriginalSources(await recentTweets(1), s.account, now, new Set(), 40);
@@ -218,11 +217,12 @@ async function draftOriginal(s: Json, ai: OpenAIDrafter) {
   try {
     const { system, user } = core.originalPrompt(sources, s.voice, s.account);
     const res = await ai.draft(s.openai_model, system, user);
-    const src = sources[core.sourceIndexFromAngle(res.options[0]?.angle ?? "", sources.length)];
+    const first = res.options[0];
+    const src = sources[core.sourceIndexFromAngle(first?.angle || first?.text || "", sources.length)];
     const base = {
       kind: "original", source_tweet_id: src.id, source_url: src.url, source_author: src.author, source_text: src.text,
       source_metrics: { likes: src.likes, retweets: src.retweets, replies: src.replies, quotes: src.quotes, views: src.views, followers: src.author_followers, created_at: src.created_at },
-      options: res.options.map((o) => ({ ...o, angle: o.angle.replace(/^\s*\d+\s*[:.]\s*/, "") })),
+      options: res.options.map((o) => ({ text: core.stripSourceNumber(o.text), angle: core.stripSourceNumber(o.angle) })),
       topic: res.topic,
     };
     if (!res.options.length) {
@@ -428,6 +428,12 @@ async function postOne(s: Json, x: GetXAPI, draftId?: string): Promise<Json> {
     return { posted: true, draft_id: draft.id, tweet_id: tweetId };
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 0;
+    if (status === 402) {
+      // Out of GetXAPI credits: nothing was posted. Keep the draft and stop drafting until credits are back.
+      await db.from("tbb_drafts").update({ status: prev, error: "GetXAPI is out of credits, waiting" }).eq("id", draft.id);
+      await logRun("error", { stage: "credits", error: "GetXAPI is out of credits, so nothing can be posted. Add credits at getxapi.com; the bot carries on by itself." });
+      return { posted: false, reason: "GetXAPI is out of credits", out_of_credits: true };
+    }
     if (status === 429 || status === 503 || status === 0) {
       await db.from("tbb_drafts").update({ status: prev, error: `Throttled, will retry: ${(e as Error).message}`.slice(0, 500) }).eq("id", draft.id);
       return { posted: false, reason: "X is throttling posts; will retry" };
@@ -488,6 +494,8 @@ async function cycle(force: boolean): Promise<Json> {
       await logRun("collect", out.collect);
     }
     const report = await makeReport(s);
+    // Don't spend OpenAI credits on drafts that can't be posted.
+    if (out.post?.out_of_credits) return out;
     out.draft = await draftNew(s, ai, report);
     await logRun("draft", out.draft);
     out.original = await draftOriginal(s, ai);

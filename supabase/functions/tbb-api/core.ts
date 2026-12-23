@@ -657,6 +657,11 @@ export function originalPrompt(sources: TweetRow[], voice: string, account: stri
   return { system: lines.join("\n"), user: user.join("\n") };
 }
 
+/** The model sometimes starts the text with the source number ("1: ..."): take it off. */
+export function stripSourceNumber(text: string): string {
+  return (text ?? "").replace(/^\s*\d+\s*[:：.．、](?!\d)\s*/, "").trim();
+}
+
 /** Which source an option is about, from an angle like "2: surprise". Defaults to the first. */
 export function sourceIndexFromAngle(angle: string, count: number): number {
   const n = Number(/^\s*(\d+)/.exec(angle ?? "")?.[1]);

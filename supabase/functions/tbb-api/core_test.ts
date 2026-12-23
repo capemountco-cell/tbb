@@ -228,3 +228,11 @@ Deno.test("originals: picks fresh English posts that are taking off", () => {
   assertEquals(core.pickOriginalSources(rows, "me", now, new Set()).map((r) => r.id), ["1"]);
   assertEquals(core.pickOriginalSources(rows, "me", now, new Set(["1"])).length, 0);
 });
+
+Deno.test("originals: a leading source number is taken off the text", () => {
+  assertEquals(core.stripSourceNumber("1: 【海外で話題】GTA6"), "【海外で話題】GTA6");
+  assertEquals(core.stripSourceNumber("4：原神"), "原神");
+  assertEquals(core.stripSourceNumber("GTA6の服"), "GTA6の服");
+  assertEquals(core.stripSourceNumber("2026年に発売"), "2026年に発売");
+  assertEquals(core.stripSourceNumber("1.5倍すごい"), "1.5倍すごい");
+});
